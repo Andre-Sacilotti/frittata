@@ -6081,7 +6081,12 @@ __device__ __forceinline__ int nib_mask(uint32_t n) {
     const uint32_t b = __umul24(n & 0xFu, 0x204081u) & 0x01010101u;
     return (int) ((b << 8) - b);
 }
-template<int TY, int SG> struct DotG;
+template<int TY, int SG> struct DotG {
+    // Non-split formats (Q4_K, Q5_K, Q8_0, Q2_0, ...): the format's own vec_dot is already the optimized path.
+    __device__ static __forceinline__ float f(const void* vbq, const block_q8_1* bq8_1, int kbx, int iqs, const void*) {
+        return Fmt<TY>::dot(vbq, bq8_1, kbx, iqs);
+    }
+};
 template<int SG> struct DotG<22, SG> { __device__ static __forceinline__ float f(const void* vbq, const block_q8_1* bq8_1, int kbx, int iqs,
                                                       const uint64_t* grid) {
     const block_iq2_s* bq2 = (const block_iq2_s*) vbq + kbx;
