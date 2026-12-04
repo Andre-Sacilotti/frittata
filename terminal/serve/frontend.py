@@ -61,6 +61,9 @@ class ChatTemplate:
         env = ImmutableSandboxedEnvironment(trim_blocks=True, lstrip_blocks=True,
                                             extensions=["jinja2.ext.loopcontrols", _GenerationExtension])
         env.filters["tojson"] = tojson
+        # Qwen4's template iterates a tool call's arguments with `| items` (dict.items()); Jinja2 has no such
+        # built-in filter. It is a read-only view of a mapping the caller already passed in, so the sandbox is intact.
+        env.filters["items"] = lambda value: value.items()
         env.globals["raise_exception"] = raise_exception
         self.source = Path(path).read_text(encoding="utf-8")
         self._is_hy4 = "<tool_calls{}>" in self.source or "<\uff5creasoning_mode" in self.source
