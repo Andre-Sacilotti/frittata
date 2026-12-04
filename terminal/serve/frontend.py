@@ -66,6 +66,10 @@ class ChatTemplate:
         env.filters["items"] = lambda value: value.items()
         env.globals["raise_exception"] = raise_exception
         self.source = Path(path).read_text(encoding="utf-8")
+        # Qwen4's template states the levels it takes; the server sets the family from the config later, so
+        # remember the template here (use_family(None) must not fall back to the older Qwen mapping).
+        if "Supported efforts are xhigh, high, low and off." in self.source:
+            use_family("qwen4")
         self._is_hy4 = "<tool_calls{}>" in self.source or "<\uff5creasoning_mode" in self.source
         self._is_inkling2 = "<|content_invoke_tool_json|>" in self.source or "tool_declare<|content_xml|>" in self.source
         from serve import toolformat as _toolformat
@@ -207,16 +211,27 @@ EFFORT_HY4_FLASH = {"none": None, "off": None, "minimal": None, "disabled": None
               "no_think": None,
               "low": "low", "medium": "high", "high": "high", "xhigh": "max", "max": "max",
               "maximum": "max"}
+# Qwen4 (qwen4exp) names the levels it accepts in its own template: xhigh / high / low / off.  Unlike the
+# older Qwen template, "high" is high (not an alias of xhigh), there is no "medium", and off is spelled
+# reasoning_effort=off.  Aliases a client may send are folded onto those four.
+EFFORT_QWEN4 = {"none": None, "off": None, "minimal": None, "disabled": None, "false": None,
+                "low": "low", "medium": "high", "high": "high", "xhigh": "xhigh", "max": "xhigh",
+                "maximum": "xhigh"}
 _OFF_KWARGS = {"enable_thinking": False}
 _EFFORT_QWEN = dict(EFFORT)
 _FAMILY: str | None = None
+_QWEN4_TEMPLATE = False
 
 
 def use_family(family: str | None) -> None:
-    """The reasoning-effort words of the model family this server runs (module state, like ENV_TO_USER): Qwen, Hy4-Flash, or Inkling-2-Mini."""
-    global _FAMILY, _OFF_KWARGS
+    """The reasoning-effort words of the model family this server runs (module state, like ENV_TO_USER): Qwen, Qwen4, Hy4-Flash, or Inkling-2-Mini."""
+    global _FAMILY, _OFF_KWARGS, _QWEN4_TEMPLATE
     _FAMILY = family
-    _OFF_KWARGS = {"reasoning_effort": "no_think"} if family == "hy4-flash" else {"enable_thinking": False}
+    if family in ("qwen4", "qwen4exp"):
+        _QWEN4_TEMPLATE = True
+    _OFF_KWARGS = ({"reasoning_effort": "no_think"} if family == "hy4-flash"
+                   else {"reasoning_effort": "off"} if (family in ("qwen4", "qwen4exp") or _QWEN4_TEMPLATE)
+                   else {"enable_thinking": False})
     EFFORT.clear()
     if family == "hy4-flash":
         EFFORT.update(EFFORT_HY4_FLASH)
@@ -229,7 +244,7 @@ def use_family(family: str | None) -> None:
         from serve import inkling_dialect
         EFFORT.update(inkling_dialect.EFFORT)
         return
-    EFFORT.update(_EFFORT_QWEN)
+    EFFORT.update(EFFORT_QWEN4 if (family in ("qwen4", "qwen4exp") or _QWEN4_TEMPLATE) else _EFFORT_QWEN)
 
 
 def effort_kwargs(value) -> dict:
@@ -269,7 +284,11 @@ def budget_effort(tokens) -> dict:
 
 def thinking_enabled(kwargs: dict) -> bool:
     """The parser's initial state must match the model's rendered generation prefix."""
-    return kwargs.get("enable_thinking") is not False and not (_FAMILY == "hy4-flash" and kwargs.get("reasoning_effort") == "no_think")
+    if kwargs.get("enable_thinking") is False:
+        return False
+    if _FAMILY in ("qwen4", "qwen4exp") or _QWEN4_TEMPLATE:
+        return kwargs.get("reasoning_effort") != "off"
+    return not (_FAMILY == "hy4-flash" and kwargs.get("reasoning_effort") == "no_think")
 
 
 def _has_image(content) -> bool:
@@ -779,8 +798,17 @@ def openai_to_messages(req: dict) -> tuple[list[dict], list[dict] | None, dict]:
             kwargs = {"enable_thinking": True}
         elif k in ("reasoning_effort", "thinking_mode") and "enable_thinking" not in kwargs:
             kwargs.update(effort_kwargs(v))
+        elif k == "preserve_thinking":
+            if not isinstance(v, bool):
+                raise ValueError("preserve_thinking must be a boolean")
+            kwargs["preserve_thinking"] = v
     if (req.get("chat_template_kwargs") or {}).get("enable_thinking") is False:
         kwargs = dict(_OFF_KWARGS)
+    # Qwen4 also documents preserve_thinking as a top-level request field.
+    if req.get("preserve_thinking") is not None:
+        if not isinstance(req["preserve_thinking"], bool):
+            raise ValueError("preserve_thinking must be a boolean")
+        kwargs["preserve_thinking"] = req["preserve_thinking"]
     return _env_to_user(_late_system_to_user(messages)), tools, kwargs
 
 
