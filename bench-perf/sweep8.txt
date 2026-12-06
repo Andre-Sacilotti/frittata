@@ -1,0 +1,19 @@
+== I0-s22: --drop=--mtp '--arg=--mtp /home/andre/strata/models/Qwen4-35B-A3B-GGUF/mtp/rt-slim' --env STRATA_ROUTE_WIN=1 --env STRATA_GRAPH_PRIO=1 --env STRATA_ROUTER_FAST=1 --env STRATA_BATCH_SIDE_MIXER=1 --drop=--mtp-draft-vocab '--arg=--mtp-draft-vocab /home/andre/strata/wt/strata-qwen4-perf/terminal/data/draft_vocab_enpt.bin' --env STRATA_B6_WARP=2 --env STRATA_PIPE_PLE_PREFETCH=1 --env STRATA_PLE_AFTER_LAUNCH=1 --env STRATA_GR_DOWN_RPW=1 --env STRATA_GR_UP_PF=1 --layer-split 22
+clients  decode/req med (min)   decode agg   ttft med  errors
+      1     106.8 (103.3)        106.8      0.41  0
+      2      97.7 ( 88.0)        192.2      0.68  0
+greedy: 6 answers -> bench-perf/results/I0-s22.greedy.json
+[I0-s22] load 49.0s  clock_ok=True  gpu0: util 51% clk 1500 mem 10803MiB 70W  gpu1: util 53% clk 1500 mem 10561MiB 65W  RAM avail min 7.95 GiB
+== I1-s23: --drop=--mtp '--arg=--mtp /home/andre/strata/models/Qwen4-35B-A3B-GGUF/mtp/rt-slim' --env STRATA_ROUTE_WIN=1 --env STRATA_GRAPH_PRIO=1 --env STRATA_ROUTER_FAST=1 --env STRATA_BATCH_SIDE_MIXER=1 --drop=--mtp-draft-vocab '--arg=--mtp-draft-vocab /home/andre/strata/wt/strata-qwen4-perf/terminal/data/draft_vocab_enpt.bin' --env STRATA_B6_WARP=2 --env STRATA_PIPE_PLE_PREFETCH=1 --env STRATA_PLE_AFTER_LAUNCH=1 --env STRATA_GR_DOWN_RPW=1 --env STRATA_GR_UP_PF=1 --layer-split 23
+clients  decode/req med (min)   decode agg   ttft med  errors
+      1     105.7 ( 69.1)        105.7      0.41  0
+      2      98.6 ( 92.3)        192.3      0.62  0
+greedy: 6 answers -> bench-perf/results/I1-s23.greedy.json
+[I1-s23] load 47.0s  clock_ok=True  gpu0: util 54% clk 1500 mem 11207MiB 72W  gpu1: util 51% clk 1500 mem 10157MiB 64W  RAM avail min 8.19 GiB
+== I2-s22-rmb: --drop=--mtp '--arg=--mtp /home/andre/strata/models/Qwen4-35B-A3B-GGUF/mtp/rt-slim' --env STRATA_ROUTE_WIN=1 --env STRATA_GRAPH_PRIO=1 --env STRATA_ROUTER_FAST=1 --env STRATA_BATCH_SIDE_MIXER=1 --drop=--mtp-draft-vocab '--arg=--mtp-draft-vocab /home/andre/strata/wt/strata-qwen4-perf/terminal/data/draft_vocab_enpt.bin' --env STRATA_B6_WARP=2 --env STRATA_PIPE_PLE_PREFETCH=1 --env STRATA_PLE_AFTER_LAUNCH=1 --env STRATA_GR_DOWN_RPW=1 --env STRATA_GR_UP_PF=1 --layer-split 22 --env STRATA_ROUTER_MB=1
+clients  decode/req med (min)   decode agg   ttft med  errors
+      1     109.4 (102.8)        109.4      0.41  0
+      2      98.8 ( 91.0)        190.7      0.68  0
+greedy: 6 answers -> bench-perf/results/I2-s22-rmb.greedy.json
+[I2-s22-rmb] load 48.0s  clock_ok=True  gpu0: util 51% clk 1500 mem 10803MiB 71W  gpu1: util 53% clk 1500 mem 10561MiB 66W  RAM avail min 8.4 GiB
+SWEEP DONE

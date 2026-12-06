@@ -1,0 +1,19 @@
+== H0-rpw2: --drop=--mtp '--arg=--mtp /home/andre/strata/models/Qwen4-35B-A3B-GGUF/mtp/rt-slim' --env STRATA_ROUTE_WIN=1 --env STRATA_GRAPH_PRIO=1 --env STRATA_ROUTER_FAST=1 --layer-split 22 --env STRATA_BATCH_SIDE_MIXER=1 --drop=--mtp-draft-vocab '--arg=--mtp-draft-vocab /home/andre/strata/wt/strata-qwen4-perf/terminal/data/draft_vocab_enpt.bin' --env STRATA_B6_WARP=2 --env STRATA_PIPE_PLE_PREFETCH=1 --env STRATA_PLE_AFTER_LAUNCH=1 --env STRATA_GR_DOWN_RPW=2
+clients  decode/req med (min)   decode agg   ttft med  errors
+      1     109.0 (105.4)        109.0      0.40  0
+      2      97.7 ( 93.1)        189.3      0.60  0
+greedy: 6 answers -> bench-perf/results/H0-rpw2.greedy.json
+[H0-rpw2] load 48.0s  clock_ok=True  gpu0: util 52% clk 1500 mem 10815MiB 66W  gpu1: util 52% clk 1500 mem 10569MiB 65W  RAM avail min 8.57 GiB
+== H1-rpw1-pf: --drop=--mtp '--arg=--mtp /home/andre/strata/models/Qwen4-35B-A3B-GGUF/mtp/rt-slim' --env STRATA_ROUTE_WIN=1 --env STRATA_GRAPH_PRIO=1 --env STRATA_ROUTER_FAST=1 --layer-split 22 --env STRATA_BATCH_SIDE_MIXER=1 --drop=--mtp-draft-vocab '--arg=--mtp-draft-vocab /home/andre/strata/wt/strata-qwen4-perf/terminal/data/draft_vocab_enpt.bin' --env STRATA_B6_WARP=2 --env STRATA_PIPE_PLE_PREFETCH=1 --env STRATA_PLE_AFTER_LAUNCH=1 --env STRATA_GR_DOWN_RPW=1 --env STRATA_GR_UP_PF=1
+clients  decode/req med (min)   decode agg   ttft med  errors
+      1     112.7 (107.6)        112.7      0.40  0
+      2     101.0 ( 94.6)        199.0      0.59  0
+greedy: 6 answers -> bench-perf/results/H1-rpw1-pf.greedy.json
+[H1-rpw1-pf] load 50.0s  clock_ok=True  gpu0: util 51% clk 1500 mem 10815MiB 70W  gpu1: util 52% clk 1500 mem 10569MiB 67W  RAM avail min 8.42 GiB
+== H2-rpw2-pf: --drop=--mtp '--arg=--mtp /home/andre/strata/models/Qwen4-35B-A3B-GGUF/mtp/rt-slim' --env STRATA_ROUTE_WIN=1 --env STRATA_GRAPH_PRIO=1 --env STRATA_ROUTER_FAST=1 --layer-split 22 --env STRATA_BATCH_SIDE_MIXER=1 --drop=--mtp-draft-vocab '--arg=--mtp-draft-vocab /home/andre/strata/wt/strata-qwen4-perf/terminal/data/draft_vocab_enpt.bin' --env STRATA_B6_WARP=2 --env STRATA_PIPE_PLE_PREFETCH=1 --env STRATA_PLE_AFTER_LAUNCH=1 --env STRATA_GR_DOWN_RPW=2 --env STRATA_GR_UP_PF=1
+clients  decode/req med (min)   decode agg   ttft med  errors
+      1     111.6 (100.2)        111.6      0.39  0
+      2      99.9 ( 89.6)        193.5      0.67  0
+greedy: 6 answers -> bench-perf/results/H2-rpw2-pf.greedy.json
+[H2-rpw2-pf] load 48.0s  clock_ok=True  gpu0: util 50% clk 1500 mem 10801MiB 71W  gpu1: util 53% clk 1500 mem 10559MiB 66W  RAM avail min 8.77 GiB
+SWEEP DONE

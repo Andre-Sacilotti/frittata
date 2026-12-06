@@ -1,0 +1,8 @@
+== V1-il-lk: --drop=--mtp '--arg=--mtp /home/andre/strata/models/Qwen4-35B-A3B-GGUF/mtp/rt-slim' --env STRATA_ROUTE_WIN=1 --env STRATA_GRAPH_PRIO=1 --env STRATA_ROUTER_FAST=1 --layer-split 22 --env STRATA_BATCH_SIDE_MIXER=1 --drop=--mtp-draft-vocab '--arg=--mtp-draft-vocab /home/andre/strata/wt/strata-qwen4-perf/terminal/data/draft_vocab_enpt.bin' --env STRATA_PIPE_PLE_PREFETCH=1 --env STRATA_PLE_AFTER_LAUNCH=1 --env STRATA_GR_DOWN_RPW=1 --env STRATA_GR_UP_PF=1 --env STRATA_B6_WARP=4 --env STRATA_EXP_CH=9 --env STRATA_MMVQ_IL_PF=3 --env 'STRATA_MMVQ_IL_ROWS=13:2:0,0,2,2,2;13:3:0,0,2,2,2;13:4:0,0,2,2,2' --env STRATA_PIPED_LOOKUP=1
+agent load: clients  decode/req med (min)   decode agg   tokens med
+agent load:       1     164.4 ( 163.9)        164.4     1400
+agent load:       2     139.6 ( 116.8)        279.2     1400
+[V1-il-lk] load 50.0s  clock_ok=True  gpu0: util 85% clk 1500 mem 10869MiB 73W  gpu1: util 86% clk 1500 mem 10619MiB 70W  RAM avail min 6.93 GiB
+strata batch (pipelined, 2 groups of 1): 803 group-steps, 2797 rows in 10157 ms = 275.4 rows/s (admissions included) (1994 of 2055 proposals kept) (lookup: 631 windows, 1831 of 1884 drafts kept)
+strata batch (pipelined, 2 groups of 1): 826 group-steps, 2750 rows in 11880 ms = 231.5 rows/s (admissions included) (1924 of 2040 proposals kept) (lookup: 614 windows, 1737 of 1829 drafts kept)
+SWEEP DONE

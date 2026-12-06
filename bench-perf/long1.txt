@@ -1,0 +1,17 @@
+== L0-prod
+## phase 1, one ~180K prompt: 180734 prompt tokens, TTFT 65.0 s (2779 tok/s prefill), decode 67.7 tok/s over 291 tokens
+## phase 2, ~180K prompt + a short one 3 s later:
+   long:  180722 prompt tokens, TTFT 78.5 s (2302 tok/s prefill), decode 48.4 tok/s
+   short: TTFT 2.70 s, 2429 tokens during the read at 33.4 tok/s (longest gap 0.13 s), - tok/s while both decode, - tok/s alone after, 2524 tokens
+## phase 3, two ~110K prompts together: #0 110699 tok, TTFT 38.9 s, decode 28.8 tok/s  |  #1 110483 tok, TTFT 78.7 s, decode 50.2 tok/s
+## phase 4, one ~230K prompt: 231158 prompt tokens, TTFT 86.3 s (2679 tok/s prefill), decode 66.4 tok/s over 393 tokens
+[L0-prod] load 49.0s  clock_ok=True  gpu0: util 100% clk 1500 mem 10371MiB 103W  gpu1: util 100% clk 1500 mem 11215MiB 89W  RAM avail min 5.12 GiB
+== L1-perf
+## phase 1, one ~180K prompt: 180555 prompt tokens, TTFT 66.4 s (2719 tok/s prefill), decode 85.7 tok/s over 328 tokens
+## phase 2, ~180K prompt + a short one 3 s later:
+   long:  181124 prompt tokens, TTFT 79.3 s (2283 tok/s prefill), decode 59.1 tok/s
+   short: TTFT 2.75 s, 2835 tokens during the read at 38.5 tok/s (longest gap 0.19 s), - tok/s while both decode, - tok/s alone after, 3000 tokens
+## phase 3, two ~110K prompts together: #0 110570 tok, TTFT 79.2 s, decode 59.8 tok/s  |  #1 110214 tok, TTFT 39.1 s, decode 32.8 tok/s
+## phase 4, one ~230K prompt: 231031 prompt tokens, TTFT 88.3 s (2615 tok/s prefill), decode 86.2 tok/s over 280 tokens
+[L1-perf] load 49.0s  clock_ok=True  gpu0: util 100% clk 1500 mem 10835MiB 109W  gpu1: util 100% clk 1500 mem 10593MiB 88W  RAM avail min 5.62 GiB
+LONG DONE

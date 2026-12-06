@@ -1,0 +1,19 @@
+== J0-prod: 
+clients  decode/req med (min)   decode agg   ttft med  errors
+      1      88.8 ( 85.2)         88.8      0.47  0
+      2      75.7 ( 68.7)        147.3      0.74  0
+greedy: 6 answers -> bench-perf/results/J0-prod.greedy.json
+[J0-prod] load 50.0s  clock_ok=True  gpu0: util 47% clk 1500 mem 10395MiB 61W  gpu1: util 56% clk 1500 mem 11223MiB 62W  RAM avail min 7.62 GiB
+== J1-w2: --drop=--mtp '--arg=--mtp /home/andre/strata/models/Qwen4-35B-A3B-GGUF/mtp/rt-slim' --env STRATA_ROUTE_WIN=1 --env STRATA_GRAPH_PRIO=1 --env STRATA_ROUTER_FAST=1 --layer-split 22 --env STRATA_BATCH_SIDE_MIXER=1 --drop=--mtp-draft-vocab '--arg=--mtp-draft-vocab /home/andre/strata/wt/strata-qwen4-perf/terminal/data/draft_vocab_enpt.bin' --env STRATA_PIPE_PLE_PREFETCH=1 --env STRATA_PLE_AFTER_LAUNCH=1 --env STRATA_GR_DOWN_RPW=1 --env STRATA_GR_UP_PF=1 --env STRATA_B6_WARP=2
+clients  decode/req med (min)   decode agg   ttft med  errors
+      1     107.9 (100.5)        107.9      0.41  0
+      2      98.5 ( 91.5)        195.9      0.62  0
+greedy: 6 answers -> bench-perf/results/J1-w2.greedy.json
+[J1-w2] load 50.0s  clock_ok=True  gpu0: util 51% clk 1500 mem 10821MiB 69W  gpu1: util 52% clk 1500 mem 10575MiB 66W  RAM avail min 7.77 GiB
+== J2-w4: --drop=--mtp '--arg=--mtp /home/andre/strata/models/Qwen4-35B-A3B-GGUF/mtp/rt-slim' --env STRATA_ROUTE_WIN=1 --env STRATA_GRAPH_PRIO=1 --env STRATA_ROUTER_FAST=1 --layer-split 22 --env STRATA_BATCH_SIDE_MIXER=1 --drop=--mtp-draft-vocab '--arg=--mtp-draft-vocab /home/andre/strata/wt/strata-qwen4-perf/terminal/data/draft_vocab_enpt.bin' --env STRATA_PIPE_PLE_PREFETCH=1 --env STRATA_PLE_AFTER_LAUNCH=1 --env STRATA_GR_DOWN_RPW=1 --env STRATA_GR_UP_PF=1 --env STRATA_B6_WARP=4
+clients  decode/req med (min)   decode agg   ttft med  errors
+      1     106.3 (102.7)        106.3      0.41  0
+      2      98.3 ( 92.1)        193.6      0.68  0
+greedy: 6 answers -> bench-perf/results/J2-w4.greedy.json
+[J2-w4] load 49.0s  clock_ok=True  gpu0: util 52% clk 1500 mem 10807MiB 71W  gpu1: util 52% clk 1500 mem 10565MiB 65W  RAM avail min 7.71 GiB
+SWEEP DONE

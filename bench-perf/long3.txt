@@ -1,0 +1,19 @@
+== L2-prod
+## phase 6, two ~110K prompts, both answering long:
+   A: 110460 tok, TTFT 37.9 s, 3880 tokens; 29.3 tok/s while B's prompt was read
+   B: 110342 tok, TTFT 46.0 s after it was sent, 3635 tokens
+   both decoding for 43.3 s: A 58.3 tok/s, B 59.1 tok/s, 117.4 aggregate
+[L2-prod] load 50.0s  clock_ok=True  gpu0: util 100% clk 1500 mem 10371MiB 96W  gpu1: util 100% clk 1500 mem 11215MiB 87W  RAM avail min 5.15 GiB
+[strata] done: 64 tokens in 1 s (77.6 tok/s) (length, cancel=False), expert cache 94.2% hit (+0.1% of the routed experts over PCIe)
+[strata] done: 3880 tokens in 127 s (43.5 tok/s) (stop, cancel=False), expert cache 100.0% hit
+[strata] done: 3635 tokens in 106 s (62.5 tok/s) (stop, cancel=False), expert cache 99.9% hit
+== L2-perf
+## phase 6, two ~110K prompts, both answering long:
+   A: 110599 tok, TTFT 38.6 s, 3163 tokens; 35.5 tok/s while B's prompt was read
+   B: 110477 tok, TTFT 46.5 s after it was sent, 1862 tokens
+   both decoding for 20.2 s: A 74.6 tok/s, B 81.4 tok/s, 156.0 aggregate
+[L2-perf] load 49.0s  clock_ok=True  gpu0: util 100% clk 1500 mem 10825MiB 104W  gpu1: util 100% clk 1500 mem 10579MiB 90W  RAM avail min 5.45 GiB
+[strata] done: 64 tokens in 1 s (101.3 tok/s) (length, cancel=False)
+[strata] done: 3163 tokens in 105 s (47.6 tok/s) (stop, cancel=False)
+[strata] done: 1862 tokens in 71 s (83.6 tok/s) (stop, cancel=False)
+MORE DONE

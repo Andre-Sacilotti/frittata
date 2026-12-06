@@ -1,0 +1,15 @@
+== A0-comb: --drop=--mtp '--arg=--mtp /home/andre/strata/models/Qwen4-35B-A3B-GGUF/mtp/rt-slim' --env STRATA_ROUTE_WIN=1 --env STRATA_GRAPH_PRIO=1 --env STRATA_ROUTER_FAST=1 --layer-split 22 --env STRATA_BATCH_SIDE_MIXER=1 --drop=--mtp-draft-vocab '--arg=--mtp-draft-vocab /home/andre/strata/wt/strata-qwen4-perf/terminal/data/draft_vocab_enpt.bin'
+agent load: clients  decode/req med (min)   decode agg   tokens med
+agent load:       1     149.4 ( 149.2)        149.4     1400
+agent load:       2      99.6 (  91.3)        199.1     1400
+[A0-comb] load 47.0s  clock_ok=True  gpu0: util 93% clk 1500 mem 10795MiB 79W  gpu1: util 99% clk 1500 mem 10553MiB 80W  RAM avail min 7.17 GiB
+strata batch (pipelined, 2 groups of 1): 1416 group-steps, 2797 rows in 14155 ms = 197.6 rows/s (admissions included) (1381 of 1415 proposals kept)
+strata batch (pipelined, 2 groups of 1): 1366 group-steps, 2659 rows in 15241 ms = 174.5 rows/s (admissions included) (1293 of 1364 proposals kept)
+== A1-lookup: --drop=--mtp '--arg=--mtp /home/andre/strata/models/Qwen4-35B-A3B-GGUF/mtp/rt-slim' --env STRATA_ROUTE_WIN=1 --env STRATA_GRAPH_PRIO=1 --env STRATA_ROUTER_FAST=1 --layer-split 22 --env STRATA_BATCH_SIDE_MIXER=1 --drop=--mtp-draft-vocab '--arg=--mtp-draft-vocab /home/andre/strata/wt/strata-qwen4-perf/terminal/data/draft_vocab_enpt.bin' --env STRATA_PIPED_LOOKUP=1
+agent load: clients  decode/req med (min)   decode agg   tokens med
+agent load:       1     149.9 ( 149.6)        149.9     1400
+agent load:       2     130.7 ( 111.9)        261.4     1400
+[A1-lookup] load 48.0s  clock_ok=True  gpu0: util 82% clk 1500 mem 10847MiB 78W  gpu1: util 90% clk 1500 mem 10599MiB 70W  RAM avail min 6.78 GiB
+strata batch (pipelined, 2 groups of 1): 793 group-steps, 2797 rows in 10880 ms = 257.1 rows/s (admissions included) (2004 of 2068 proposals kept) (lookup: 641 windows, 1856 of 1916 drafts kept)
+strata batch (pipelined, 2 groups of 1): 805 group-steps, 2674 rows in 12395 ms = 215.7 rows/s (admissions included) (1869 of 1973 proposals kept) (lookup: 587 windows, 1677 of 1755 drafts kept)
+SWEEP DONE

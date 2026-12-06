@@ -1,0 +1,49 @@
+== U0-base: --drop=--mtp '--arg=--mtp /home/andre/strata/models/Qwen4-35B-A3B-GGUF/mtp/rt-slim' --env STRATA_ROUTE_WIN=1 --env STRATA_GRAPH_PRIO=1
+clients  decode/req med (min)   decode agg   ttft med  errors
+      1      99.6 ( 96.1)         99.6      0.40  0
+      2      84.5 ( 79.8)        164.6      0.63  0
+greedy: 6 answers -> bench-perf/results/U0-base.greedy.json
+[U0-base] load 49.0s  clock_ok=True  gpu0: util 49% clk 1500 mem 10379MiB 66W  gpu1: util 56% clk 1500 mem 11055MiB 66W  RAM avail min 8.42 GiB
+== U1-rfast: --drop=--mtp '--arg=--mtp /home/andre/strata/models/Qwen4-35B-A3B-GGUF/mtp/rt-slim' --env STRATA_ROUTE_WIN=1 --env STRATA_GRAPH_PRIO=1 --env STRATA_ROUTER_FAST=1
+clients  decode/req med (min)   decode agg   ttft med  errors
+      1      99.5 ( 95.5)         99.5      0.40  0
+      2      84.0 ( 83.4)        167.9      0.62  0
+greedy: 6 answers -> bench-perf/results/U1-rfast.greedy.json
+[U1-rfast] load 49.0s  clock_ok=True  gpu0: util 46% clk 1500 mem 10391MiB 67W  gpu1: util 56% clk 1500 mem 11061MiB 67W  RAM avail min 8.55 GiB
+== U2-split22: --drop=--mtp '--arg=--mtp /home/andre/strata/models/Qwen4-35B-A3B-GGUF/mtp/rt-slim' --env STRATA_ROUTE_WIN=1 --env STRATA_GRAPH_PRIO=1 --env STRATA_ROUTER_FAST=1 --layer-split 22
+clients  decode/req med (min)   decode agg   ttft med  errors
+      1      99.9 ( 97.2)         99.9      0.42  0
+      2      88.2 ( 83.1)        171.8      0.62  0
+greedy: 6 answers -> bench-perf/results/U2-split22.greedy.json
+[U2-split22] load 47.0s  clock_ok=True  gpu0: util 49% clk 1500 mem 10783MiB 69W  gpu1: util 53% clk 1500 mem 10645MiB 66W  RAM avail min 8.1 GiB
+== U3-split23: --drop=--mtp '--arg=--mtp /home/andre/strata/models/Qwen4-35B-A3B-GGUF/mtp/rt-slim' --env STRATA_ROUTE_WIN=1 --env STRATA_GRAPH_PRIO=1 --env STRATA_ROUTER_FAST=1 --layer-split 23
+clients  decode/req med (min)   decode agg   ttft med  errors
+      1     101.7 ( 97.0)        101.7      0.40  0
+      2      88.1 ( 84.6)        169.7      0.63  0
+greedy: 6 answers -> bench-perf/results/U3-split23.greedy.json
+[U3-split23] load 47.0s  clock_ok=True  gpu0: util 53% clk 1500 mem 11197MiB 70W  gpu1: util 51% clk 1500 mem 10249MiB 65W  RAM avail min 8.54 GiB
+== U4-sidemix: --drop=--mtp '--arg=--mtp /home/andre/strata/models/Qwen4-35B-A3B-GGUF/mtp/rt-slim' --env STRATA_ROUTE_WIN=1 --env STRATA_GRAPH_PRIO=1 --env STRATA_ROUTER_FAST=1 --env STRATA_BATCH_SIDE_MIXER=1
+clients  decode/req med (min)   decode agg   ttft med  errors
+      1     104.2 ( 94.2)        104.2      0.40  0
+      2      88.9 ( 80.0)        166.9      0.74  0
+greedy: 6 answers -> bench-perf/results/U4-sidemix.greedy.json
+[U4-sidemix] load 48.0s  clock_ok=True  gpu0: util 48% clk 1500 mem 10389MiB 68W  gpu1: util 56% clk 1500 mem 11063MiB 67W  RAM avail min 8.6 GiB
+== U5-enpt: --drop=--mtp '--arg=--mtp /home/andre/strata/models/Qwen4-35B-A3B-GGUF/mtp/rt-slim' --env STRATA_ROUTE_WIN=1 --env STRATA_GRAPH_PRIO=1 --env STRATA_ROUTER_FAST=1 --drop=--mtp-draft-vocab '--arg=--mtp-draft-vocab /home/andre/strata/wt/strata-qwen4-perf/terminal/data/draft_vocab_enpt.bin'
+clients  decode/req med (min)   decode agg   ttft med  errors
+      1     101.3 ( 99.5)        101.3      0.41  0
+      2      89.7 ( 77.6)        174.8      0.68  0
+greedy: 6 answers -> bench-perf/results/U5-enpt.greedy.json
+[U5-enpt] load 49.0s  clock_ok=True  gpu0: util 48% clk 1500 mem 10379MiB 68W  gpu1: util 54% clk 1500 mem 10951MiB 65W  RAM avail min 8.61 GiB
+== U6-gdngrp: --drop=--mtp '--arg=--mtp /home/andre/strata/models/Qwen4-35B-A3B-GGUF/mtp/rt-slim' --env STRATA_ROUTE_WIN=1 --env STRATA_GRAPH_PRIO=1 --env STRATA_ROUTER_FAST=1 --env STRATA_BATCH_GDN_GROUPS=1 --env STRATA_BATCH_ATTN_ROWS=1
+clients  decode/req med (min)   decode agg   ttft med  errors
+      1     101.1 ( 96.5)        101.1      0.40  0
+      2      85.2 ( 80.5)        167.8      0.61  0
+greedy: 6 answers -> bench-perf/results/U6-gdngrp.greedy.json
+[U6-gdngrp] load 48.0s  clock_ok=True  gpu0: util 46% clk 1500 mem 10391MiB 68W  gpu1: util 55% clk 1500 mem 11061MiB 67W  RAM avail min 8.59 GiB
+== U7-b6r4: --drop=--mtp '--arg=--mtp /home/andre/strata/models/Qwen4-35B-A3B-GGUF/mtp/rt-slim' --env STRATA_ROUTE_WIN=1 --env STRATA_GRAPH_PRIO=1 --env STRATA_ROUTER_FAST=1 --env STRATA_B6_MMVQ_ROWS=4
+clients  decode/req med (min)   decode agg   ttft med  errors
+      1      99.2 ( 93.5)         99.2      0.42  0
+      2      83.9 ( 80.5)        164.0      0.62  0
+greedy: 6 answers -> bench-perf/results/U7-b6r4.greedy.json
+[U7-b6r4] load 49.0s  clock_ok=True  gpu0: util 46% clk 1500 mem 10379MiB 67W  gpu1: util 56% clk 1500 mem 11055MiB 66W  RAM avail min 8.28 GiB
+SWEEP DONE

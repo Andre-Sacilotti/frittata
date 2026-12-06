@@ -1,0 +1,37 @@
+== S512 (max-context 524288, parallel 1)
+## phase 5, ~500K prompt with a needle at 25%: 501908 prompt tokens, TTFT 236.7 s (2120 tok/s prefill), decode 73.8 tok/s over 65 tokens; passphrase scarlet-falcon-2883 FOUND
+   answer: 'scarlet-falcon-2883\n\nThe rest of the text is an extremely long stream of randomly generated NATO phonetic alphabet word-number pairs (e.g., "oscar97", "november9", "foxtrot58") that serves as filler t'
+[S512] load 46.0s  clock_ok=True  gpu0: util 100% clk 1500 mem 10083MiB 105W  gpu1: util 99% clk 1500 mem 9759MiB 83W  RAM avail min 10.42 GiB
+      1 strata generate: expert cache 5632 slots, 6.73 GiB of VRAM; policy is
+      1 strata generate: expert cache auto: 8.61 GiB free, 512 MiB reserved (+0 MiB for the draft head, +256 MiB for what is allocated after the cache) -> 5632 slots
+      1 strata generate: KV streaming: 32768 of 524288 cells per QSA layer in VRAM, the K/V in 2.58 GiB of pinned RAM
+      1 strata generate: layer split: CUDA1 runs layers 22-39, expert cache 4608 slots (5.63 GiB), 4608 of its 4608 profiled pairs; slot 0 verified
+      1 strata generate: WARNING: --batch-mtp is off: it needs --batch 2 or more
+      1 strata generate: WARNING: --max-context 524288 is past the model's trained context of 262144 and no rope scaling is active: positions past it rotate by angles the model never saw, and it can lose track there. To extend the context: --rope-scaling yarn --rope-scale 2 (what setup writes above 262144)
+      1 strata serve: 1864 MiB of VRAM free with everything loaded
+      1 strata serve: CUDA1: 2181 MiB of VRAM free with everything loaded
+== S1M (max-context 1048576, parallel 1)
+      1 strata generate: expert cache 5632 slots, 6.73 GiB of VRAM; policy is
+      1 strata generate: expert cache auto: 8.16 GiB free, 512 MiB reserved (+0 MiB for the draft head, +256 MiB for what is allocated after the cache) -> 5632 slots
+      1 strata generate: KV streaming: 32768 of 1048576 cells per QSA layer in VRAM, the K/V in 5.16 GiB of pinned RAM
+      1 strata generate: layer split: CUDA1 runs layers 22-39, expert cache 4608 slots (5.63 GiB), 4608 of its 4608 profiled pairs; slot 0 verified
+      1 strata generate: WARNING: --batch-mtp is off: it needs --batch 2 or more
+      1 strata generate: WARNING: --max-context 1048576 is past the model's trained context of 262144 and no rope scaling is active: positions past it rotate by angles the model never saw, and it can lose track there. To extend the context: --rope-scaling yarn --rope-scale 4 (what setup writes above 262144)
+      1 strata serve: 1398 MiB of VRAM free with everything loaded
+      1 strata serve: CUDA1: 1711 MiB of VRAM free with everything loaded
+== D512 (max-context 524288, parallel 2)
+## phase 5, ~500K prompt with a needle at 25%: 502210 prompt tokens, TTFT 234.7 s (2139 tok/s prefill), decode 73.2 tok/s over 66 tokens; passphrase cobalt-falcon-1418 FOUND
+   answer: 'cobalt-falcon-1418\n\nThe rest of the text is an extremely long sequence of random NATO phonetic alphabet word-number pairs (like "kilo46", "november21", "bravo82", etc.) with no coherent meaning, servi'
+[D512] load 59.1s  clock_ok=True  gpu0: util 100% clk 1500 mem 11267MiB 105W  gpu1: util 100% clk 1500 mem 11185MiB 83W  RAM avail min 2.19 GiB
+      1 FileExpertSource: mapped pinned cache complement ready: resident 2.89 GiB, pinned 2.00 GiB in 5 s; WARNING: only 2.00 of 2.89 GiB could be page-locked (the RAM left would fall under the reserve); the rest is resident but pageable, so its copies to the GPU go through the CPU (#1250); mlock
+      1 FileExpertSource: WARNING: only 2.00 of 2.89 GiB could be page-locked (the RAM left would fall under the reserve); the rest is resident but pageable, so its copies to the GPU go through the CPU (#1250)
+      1 strata generate: --batch 2: the slots' K/V takes 5.16 GiB of pinned RAM each; 21.0 GiB are available, of which the engine still loads 0.0 GiB
+      1 strata generate: expert cache 5482 slots, 6.55 GiB of VRAM; policy is
+      1 strata generate: expert cache auto: 7.30 GiB free, 512 MiB reserved (+0 MiB for the draft head, +256 MiB for what is allocated after the cache) -> 5424 slots
+      1 strata generate: KV streaming: 32768 of 524288 cells per QSA layer in VRAM, the K/V in 2.58 GiB of pinned RAM
+      1 strata generate: layer split: CUDA1 runs layers 22-39, expert cache 4578 slots (5.60 GiB), 4578 of its 4608 profiled pairs; slot 0 verified
+      1 strata generate: WARNING: --max-context 524288 is past the model's trained context of 262144 and no rope scaling is active: positions past it rotate by angles the model never saw, and it can lose track there. To extend the context: --rope-scaling yarn --rope-scale 2 (what setup writes above 262144)
+      1 strata serve: 686 MiB of VRAM free with everything loaded
+      1 strata serve: CUDA1: 767 MiB of VRAM free with everything loaded
+      1 strata serve: WARNING: 879 of the 3104 borrowed slots have no RAM copy: their experts are streamed from the model file during every chunk
+SOLO DONE

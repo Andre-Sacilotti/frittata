@@ -1,0 +1,8 @@
+== Q1-salu-lk: --drop=--mtp '--arg=--mtp /home/andre/strata/models/Qwen4-35B-A3B-GGUF/mtp/rt-slim' --env STRATA_ROUTE_WIN=1 --env STRATA_GRAPH_PRIO=1 --env STRATA_ROUTER_FAST=1 --layer-split 22 --env STRATA_BATCH_SIDE_MIXER=1 --drop=--mtp-draft-vocab '--arg=--mtp-draft-vocab /home/andre/strata/wt/strata-qwen4-perf/terminal/data/draft_vocab_enpt.bin' --env STRATA_PIPE_PLE_PREFETCH=1 --env STRATA_PLE_AFTER_LAUNCH=1 --env STRATA_GR_DOWN_RPW=1 --env STRATA_GR_UP_PF=1 --env STRATA_B6_WARP=4 --env STRATA_PIPED_LOOKUP=1
+agent load: clients  decode/req med (min)   decode agg   tokens med
+agent load:       1     161.1 ( 160.2)        161.1     1400
+agent load:       2     137.6 ( 117.1)        275.2     1400
+[Q1-salu-lk] load 49.0s  clock_ok=True  gpu0: util 65% clk 1500 mem 10869MiB 75W  gpu1: util 92% clk 1500 mem 10619MiB 75W  RAM avail min 7.87 GiB
+strata batch (pipelined, 2 groups of 1): 811 group-steps, 2797 rows in 10362 ms = 269.9 rows/s (admissions included) (1986 of 2056 proposals kept) (lookup: 626 windows, 1812 of 1872 drafts kept)
+strata batch (pipelined, 2 groups of 1): 830 group-steps, 2669 rows in 11858 ms = 225.1 rows/s (admissions included) (1839 of 1937 proposals kept) (lookup: 557 windows, 1603 of 1664 drafts kept)
+SWEEP DONE

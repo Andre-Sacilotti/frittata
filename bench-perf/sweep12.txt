@@ -1,0 +1,13 @@
+== T0-ch9: --drop=--mtp '--arg=--mtp /home/andre/strata/models/Qwen4-35B-A3B-GGUF/mtp/rt-slim' --env STRATA_ROUTE_WIN=1 --env STRATA_GRAPH_PRIO=1 --env STRATA_ROUTER_FAST=1 --layer-split 22 --env STRATA_BATCH_SIDE_MIXER=1 --drop=--mtp-draft-vocab '--arg=--mtp-draft-vocab /home/andre/strata/wt/strata-qwen4-perf/terminal/data/draft_vocab_enpt.bin' --env STRATA_PIPE_PLE_PREFETCH=1 --env STRATA_PLE_AFTER_LAUNCH=1 --env STRATA_GR_DOWN_RPW=1 --env STRATA_GR_UP_PF=1 --env STRATA_B6_WARP=4 --env STRATA_EXP_CH=9
+clients  decode/req med (min)   decode agg   ttft med  errors
+      1     115.0 ( 75.3)        115.0      0.38  0
+      2     103.8 (100.5)        204.5      0.57  0
+greedy: 6 answers -> bench-perf/results/T0-ch9.greedy.json
+[T0-ch9] load 49.1s  clock_ok=True  gpu0: util 50% clk 1500 mem 10821MiB 70W  gpu1: util 52% clk 1500 mem 10575MiB 67W  RAM avail min 6.46 GiB
+== T1-il: --drop=--mtp '--arg=--mtp /home/andre/strata/models/Qwen4-35B-A3B-GGUF/mtp/rt-slim' --env STRATA_ROUTE_WIN=1 --env STRATA_GRAPH_PRIO=1 --env STRATA_ROUTER_FAST=1 --layer-split 22 --env STRATA_BATCH_SIDE_MIXER=1 --drop=--mtp-draft-vocab '--arg=--mtp-draft-vocab /home/andre/strata/wt/strata-qwen4-perf/terminal/data/draft_vocab_enpt.bin' --env STRATA_PIPE_PLE_PREFETCH=1 --env STRATA_PLE_AFTER_LAUNCH=1 --env STRATA_GR_DOWN_RPW=1 --env STRATA_GR_UP_PF=1 --env STRATA_B6_WARP=4 --env STRATA_EXP_CH=9 --env STRATA_MMVQ_IL_PF=3 --env 'STRATA_MMVQ_IL_ROWS=13:2:0,0,2,2,2;13:3:0,0,2,2,2;13:4:0,0,2,2,2'
+clients  decode/req med (min)   decode agg   ttft med  errors
+      1     119.4 (115.2)        119.4      0.37  0
+      2     107.0 (104.1)        210.3      0.56  0
+greedy: 6 answers -> bench-perf/results/T1-il.greedy.json
+[T1-il] load 49.0s  clock_ok=True  gpu0: util 50% clk 1500 mem 10807MiB 71W  gpu1: util 52% clk 1500 mem 10565MiB 68W  RAM avail min 7.22 GiB
+SWEEP DONE

@@ -1,0 +1,25 @@
+== X1-b6w1: --drop=--mtp '--arg=--mtp /home/andre/strata/models/Qwen4-35B-A3B-GGUF/mtp/rt-slim' --env STRATA_ROUTE_WIN=1 --env STRATA_GRAPH_PRIO=1 --env STRATA_ROUTER_FAST=1 --layer-split 22 --env STRATA_BATCH_SIDE_MIXER=1 --drop=--mtp-draft-vocab '--arg=--mtp-draft-vocab /home/andre/strata/wt/strata-qwen4-perf/terminal/data/draft_vocab_enpt.bin' --env STRATA_GR_DOWN_RPW=2 --env STRATA_B6_WARP=1
+clients  decode/req med (min)   decode agg   ttft med  errors
+      1     107.9 (100.7)        107.9      0.39  0
+      2      94.8 ( 89.7)        185.4      0.62  0
+greedy: 6 answers -> bench-perf/results/X1-b6w1.greedy.json
+[X1-b6w1] load 48.0s  clock_ok=True  gpu0: util 50% clk 1500 mem 10811MiB 67W  gpu1: util 51% clk 1500 mem 10565MiB 65W  RAM avail min 8.87 GiB
+== X2-b6w2: --drop=--mtp '--arg=--mtp /home/andre/strata/models/Qwen4-35B-A3B-GGUF/mtp/rt-slim' --env STRATA_ROUTE_WIN=1 --env STRATA_GRAPH_PRIO=1 --env STRATA_ROUTER_FAST=1 --layer-split 22 --env STRATA_BATCH_SIDE_MIXER=1 --drop=--mtp-draft-vocab '--arg=--mtp-draft-vocab /home/andre/strata/wt/strata-qwen4-perf/terminal/data/draft_vocab_enpt.bin' --env STRATA_GR_DOWN_RPW=2 --env STRATA_B6_WARP=2
+clients  decode/req med (min)   decode agg   ttft med  errors
+      1     103.8 (101.3)        103.8      0.41  0
+      2      96.7 ( 84.2)        189.8      0.68  0
+greedy: 6 answers -> bench-perf/results/X2-b6w2.greedy.json
+[X2-b6w2] load 47.0s  clock_ok=True  gpu0: util 51% clk 1500 mem 10797MiB 68W  gpu1: util 51% clk 1500 mem 10555MiB 65W  RAM avail min 8.95 GiB
+== X3-lookup: --drop=--mtp '--arg=--mtp /home/andre/strata/models/Qwen4-35B-A3B-GGUF/mtp/rt-slim' --env STRATA_ROUTE_WIN=1 --env STRATA_GRAPH_PRIO=1 --env STRATA_ROUTER_FAST=1 --layer-split 22 --env STRATA_BATCH_SIDE_MIXER=1 --drop=--mtp-draft-vocab '--arg=--mtp-draft-vocab /home/andre/strata/wt/strata-qwen4-perf/terminal/data/draft_vocab_enpt.bin' --env STRATA_GR_DOWN_RPW=2 --env STRATA_PIPED_LOOKUP=1
+clients  decode/req med (min)   decode agg   ttft med  errors
+      1     105.3 (102.2)        105.3      0.40  0
+      2      93.4 ( 85.9)        182.8      0.62  0
+greedy: 6 answers -> bench-perf/results/X3-lookup.greedy.json
+[X3-lookup] load 48.0s  clock_ok=True  gpu0: util 52% clk 1500 mem 10823MiB 69W  gpu1: util 53% clk 1500 mem 10579MiB 65W  RAM avail min 8.71 GiB
+== X0-c: --drop=--mtp '--arg=--mtp /home/andre/strata/models/Qwen4-35B-A3B-GGUF/mtp/rt-slim' --env STRATA_ROUTE_WIN=1 --env STRATA_GRAPH_PRIO=1 --env STRATA_ROUTER_FAST=1 --layer-split 22 --env STRATA_BATCH_SIDE_MIXER=1 --drop=--mtp-draft-vocab '--arg=--mtp-draft-vocab /home/andre/strata/wt/strata-qwen4-perf/terminal/data/draft_vocab_enpt.bin' --env STRATA_GR_DOWN_RPW=2
+clients  decode/req med (min)   decode agg   ttft med  errors
+      1     105.5 (104.1)        105.5      0.41  0
+      2      95.5 ( 90.9)        187.8      0.61  0
+greedy: 6 answers -> bench-perf/results/X0-c.greedy.json
+[X0-c] load 48.0s  clock_ok=True  gpu0: util 50% clk 1500 mem 10797MiB 70W  gpu1: util 53% clk 1500 mem 10555MiB 65W  RAM avail min 8.84 GiB
+SWEEP DONE

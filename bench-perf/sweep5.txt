@@ -1,0 +1,19 @@
+== Y1-host: --drop=--mtp '--arg=--mtp /home/andre/strata/models/Qwen4-35B-A3B-GGUF/mtp/rt-slim' --env STRATA_ROUTE_WIN=1 --env STRATA_GRAPH_PRIO=1 --env STRATA_ROUTER_FAST=1 --layer-split 22 --env STRATA_BATCH_SIDE_MIXER=1 --drop=--mtp-draft-vocab '--arg=--mtp-draft-vocab /home/andre/strata/wt/strata-qwen4-perf/terminal/data/draft_vocab_enpt.bin' --env STRATA_GR_DOWN_RPW=2 --env STRATA_B6_WARP=2 --env STRATA_PIPE_PLE_PREFETCH=1 --env STRATA_PLE_AFTER_LAUNCH=1
+clients  decode/req med (min)   decode agg   ttft med  errors
+      1     108.2 (103.6)        108.2      0.40  0
+      2     100.6 ( 84.5)        177.9      0.69  0
+greedy: 6 answers -> bench-perf/results/Y1-host.greedy.json
+[Y1-host] load 47.0s  clock_ok=True  gpu0: util 52% clk 1500 mem 10783MiB 66W  gpu1: util 52% clk 1500 mem 10543MiB 64W  RAM avail min 8.76 GiB
+== Y0-c: --drop=--mtp '--arg=--mtp /home/andre/strata/models/Qwen4-35B-A3B-GGUF/mtp/rt-slim' --env STRATA_ROUTE_WIN=1 --env STRATA_GRAPH_PRIO=1 --env STRATA_ROUTER_FAST=1 --layer-split 22 --env STRATA_BATCH_SIDE_MIXER=1 --drop=--mtp-draft-vocab '--arg=--mtp-draft-vocab /home/andre/strata/wt/strata-qwen4-perf/terminal/data/draft_vocab_enpt.bin' --env STRATA_GR_DOWN_RPW=2 --env STRATA_B6_WARP=2
+clients  decode/req med (min)   decode agg   ttft med  errors
+      1     104.8 (101.4)        104.8      0.41  0
+      2      96.0 ( 93.0)        191.0      0.60  0
+greedy: 6 answers -> bench-perf/results/Y0-c.greedy.json
+[Y0-c] load 47.0s  clock_ok=True  gpu0: util 50% clk 1500 mem 10797MiB 68W  gpu1: util 53% clk 1500 mem 10555MiB 65W  RAM avail min 8.81 GiB
+== Y2-host-f0: --drop=--mtp '--arg=--mtp /home/andre/strata/models/Qwen4-35B-A3B-GGUF/mtp/rt-slim' --env STRATA_ROUTE_WIN=1 --env STRATA_GRAPH_PRIO=1 --env STRATA_ROUTER_FAST=1 --layer-split 22 --env STRATA_BATCH_SIDE_MIXER=1 --drop=--mtp-draft-vocab '--arg=--mtp-draft-vocab /home/andre/strata/wt/strata-qwen4-perf/terminal/data/draft_vocab_enpt.bin' --env STRATA_GR_DOWN_RPW=2 --env STRATA_B6_WARP=2 --env STRATA_PIPE_PLE_PREFETCH=1 --env STRATA_PLE_AFTER_LAUNCH=1 --env STRATA_PIPE_FIRST0=1
+clients  decode/req med (min)   decode agg   ttft med  errors
+      1     107.0 ( 97.9)        107.0      0.40  0
+      2     100.3 ( 85.4)        192.9      0.67  0
+greedy: 6 answers -> bench-perf/results/Y2-host-f0.greedy.json
+[Y2-host-f0] load 48.0s  clock_ok=True  gpu0: util 50% clk 1500 mem 10797MiB 69W  gpu1: util 51% clk 1500 mem 10555MiB 65W  RAM avail min 8.64 GiB
+SWEEP DONE

@@ -1,0 +1,15 @@
+== A2-host-lk: --drop=--mtp '--arg=--mtp /home/andre/strata/models/Qwen4-35B-A3B-GGUF/mtp/rt-slim' --env STRATA_ROUTE_WIN=1 --env STRATA_GRAPH_PRIO=1 --env STRATA_ROUTER_FAST=1 --layer-split 22 --env STRATA_BATCH_SIDE_MIXER=1 --drop=--mtp-draft-vocab '--arg=--mtp-draft-vocab /home/andre/strata/wt/strata-qwen4-perf/terminal/data/draft_vocab_enpt.bin' --env STRATA_GR_DOWN_RPW=2 --env STRATA_B6_WARP=2 --env STRATA_PIPE_PLE_PREFETCH=1 --env STRATA_PLE_AFTER_LAUNCH=1 --env STRATA_PIPED_LOOKUP=1
+agent load: clients  decode/req med (min)   decode agg   tokens med
+agent load:       1     151.1 ( 149.5)        151.1     1400
+agent load:       2     130.3 ( 111.6)        260.6     1400
+[A2-host-lk] load 49.0s  clock_ok=True  gpu0: util 87% clk 1500 mem 10871MiB 77W  gpu1: util 86% clk 1500 mem 10621MiB 67W  RAM avail min 8.18 GiB
+strata batch (pipelined, 2 groups of 1): 803 group-steps, 2797 rows in 10897 ms = 256.7 rows/s (admissions included) (1994 of 2061 proposals kept) (lookup: 633 windows, 1833 of 1891 drafts kept)
+strata batch (pipelined, 2 groups of 1): 808 group-steps, 2741 rows in 12473 ms = 219.8 rows/s (admissions included) (1933 of 2042 proposals kept) (lookup: 622 windows, 1762 of 1858 drafts kept)
+== A3-host-lk6: --drop=--mtp '--arg=--mtp /home/andre/strata/models/Qwen4-35B-A3B-GGUF/mtp/rt-slim' --env STRATA_ROUTE_WIN=1 --env STRATA_GRAPH_PRIO=1 --env STRATA_ROUTER_FAST=1 --layer-split 22 --env STRATA_BATCH_SIDE_MIXER=1 --drop=--mtp-draft-vocab '--arg=--mtp-draft-vocab /home/andre/strata/wt/strata-qwen4-perf/terminal/data/draft_vocab_enpt.bin' --env STRATA_GR_DOWN_RPW=2 --env STRATA_B6_WARP=2 --env STRATA_PIPE_PLE_PREFETCH=1 --env STRATA_PLE_AFTER_LAUNCH=1 --env STRATA_PIPED_LOOKUP=1 --arg='--mtp-max-t 2 --spec 6'
+agent load: clients  decode/req med (min)   decode agg   tokens med
+agent load:       1     152.1 ( 152.0)        152.1     1400
+agent load:       2     128.4 ( 104.5)        256.9     1400
+[A3-host-lk6] load 48.0s  clock_ok=True  gpu0: util 54% clk 1500 mem 10949MiB 71W  gpu1: util 80% clk 1500 mem 10709MiB 65W  RAM avail min 7.88 GiB
+strata batch (pipelined, 2 groups of 1): 549 group-steps, 2719 rows in 10643 ms = 255.5 rows/s (admissions included) (2170 of 2372 proposals kept) (lookup: 511 windows, 2142 of 2336 drafts kept)
+strata batch (pipelined, 2 groups of 1): 608 group-steps, 2797 rows in 13302 ms = 210.3 rows/s (admissions included) (2189 of 2532 proposals kept) (lookup: 488 windows, 2082 of 2412 drafts kept)
+SWEEP DONE

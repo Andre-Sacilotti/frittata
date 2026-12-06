@@ -1,0 +1,15 @@
+== K0-prod: 
+agent load: clients  decode/req med (min)   decode agg   tokens med
+agent load:       1     127.7 ( 126.5)        127.7     1400
+agent load:       2      81.8 (  76.3)        163.5     1400
+[K0-prod] load 50.0s  clock_ok=True  gpu0: util 80% clk 1500 mem 10379MiB 81W  gpu1: util 99% clk 1500 mem 11223MiB 81W  RAM avail min 6.93 GiB
+strata batch (pipelined, 2 groups of 1): 1362 group-steps, 2663 rows in 18250 ms = 145.9 rows/s (admissions included) (1301 of 1360 proposals kept)
+strata serve: decode expert cache hit rate: 99.8% (22598 hits / 22647 lookups); 1 more read by the GPU over PCIe or from another GPU (0.0% of all 22648 routed)
+== K1-w4-lk: --drop=--mtp '--arg=--mtp /home/andre/strata/models/Qwen4-35B-A3B-GGUF/mtp/rt-slim' --env STRATA_ROUTE_WIN=1 --env STRATA_GRAPH_PRIO=1 --env STRATA_ROUTER_FAST=1 --layer-split 22 --env STRATA_BATCH_SIDE_MIXER=1 --drop=--mtp-draft-vocab '--arg=--mtp-draft-vocab /home/andre/strata/wt/strata-qwen4-perf/terminal/data/draft_vocab_enpt.bin' --env STRATA_PIPE_PLE_PREFETCH=1 --env STRATA_PLE_AFTER_LAUNCH=1 --env STRATA_GR_DOWN_RPW=1 --env STRATA_GR_UP_PF=1 --env STRATA_B6_WARP=4 --env STRATA_PIPED_LOOKUP=1
+agent load: clients  decode/req med (min)   decode agg   tokens med
+agent load:       1     147.6 ( 146.8)        147.6     1400
+agent load:       2     126.0 ( 106.4)        251.9     1400
+[K1-w4-lk] load 47.0s  clock_ok=True  gpu0: util 82% clk 1500 mem 10859MiB 74W  gpu1: util 86% clk 1500 mem 10611MiB 73W  RAM avail min 8.29 GiB
+strata batch (pipelined, 2 groups of 1): 803 group-steps, 2797 rows in 11209 ms = 249.5 rows/s (admissions included) (1994 of 2046 proposals kept) (lookup: 624 windows, 1823 of 1867 drafts kept)
+strata batch (pipelined, 2 groups of 1): 827 group-steps, 2757 rows in 13067 ms = 211.0 rows/s (admissions included) (1930 of 2045 proposals kept) (lookup: 610 windows, 1733 of 1828 drafts kept)
+SWEEP DONE
