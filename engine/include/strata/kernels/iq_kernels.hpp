@@ -65,6 +65,9 @@ bool native_expert_nib_supported(int gu_type, int d_type, int64_t n_embd, int64_
 /// prompt path's dequantizer takes both (checked for every layer at startup, before anything is allocated).
 bool native_expert_supported(int gu_type, int d_type, int64_t n_embd, int64_t n_ff) noexcept;
 
+/// qwen4-perf STRATA_EXP_CH=9: the most entries a group of the next native_expert_grouped calls can hold (the
+/// window's token count); a hint only, any value gives the same outputs.
+void native_expert_set_group_max(int n);
 /// Bytes of scratch `native_expert_grouped` needs for `cap_entries` entries.
 size_t native_expert_scratch_bytes(int64_t cap_entries, int64_t n_ff);
 

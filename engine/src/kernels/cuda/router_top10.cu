@@ -58,6 +58,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <mutex>
+#include <unordered_map>
 
 namespace strata::kernels {
 namespace {
@@ -263,7 +265,7 @@ __global__ void __launch_bounds__(64) router_top10_wave_kernel(const float* __re
 }
 #endif  // STRATA_HIP_GFX906
 
-#if defined(__HIPCC__)
+// (qwen4-perf: compiled on CUDA too; router_top10 takes it on CUDA under STRATA_ROUTER_FAST, see below)
 // ---- S6, AMD: the same router, BIT-IDENTICAL, without its serial parts. Measured on RDNA4 (gfx1201) the kernel
 // above took 39 us per call in decode (16% of the GPU's decode time): the ascending double sum is 512 dependent FP64
 // adds (~50 cycles each there), the ten selection passes are 20 block barriers, and the renormalisation re-reads its
@@ -382,6 +384,131 @@ __global__ void router_top10_fast_kernel(const float* __restrict__ logits, int n
     }
 }
 
+// ---- qwen4-perf: router_top10_fast_kernel spread over n_expert / 32 blocks a token.  On an RTX 3060 the fast kernel's
+// time is mostly its n_expert FP64 exponentials on ONE multiprocessor (the card runs FP64 at 1/64 of FP32).  Here block
+// w of token t computes the exponentials of experts 32 w .. 32 w + 31 with the same expression, and its warp sum the
+// same way (each of the fast kernel's 256 threads held one expert, so its warp w summed exactly these 32 values with
+// the same butterfly); the last block of the token to finish sums the warp sums in warp order, as the fast kernel's
+// every thread did, and runs the fast kernel's own selection on the values the other blocks left in global memory.
+// Same operands, same order: bitwise router_top10_fast_kernel's (bench-perf/router_bench compares the dumps).
+// The scratch is a per-device slot keyed by the logits buffer: two calls that run at the same time read different
+// logits buffers, and calls on one buffer are ordered by whatever writes the logits.
+constexpr int RMB_SLOTS = 64, RMB_T = 8, RMB_E = 512;
+__device__ double g_rmb_ex[RMB_SLOTS][RMB_T][RMB_E];
+__device__ double g_rmb_dred[RMB_SLOTS][RMB_T][RMB_E / 32];
+__device__ unsigned g_rmb_cnt[RMB_SLOTS][RMB_T];
+
+template <bool FORCE_SERIAL>
+__global__ void __launch_bounds__(32) router_top10_mb_kernel(const float* __restrict__ logits, int n_tokens, int n_expert,
+                                                             int k, int* __restrict__ ids, float* __restrict__ weights,
+                                                             int slot) {
+    const int t = blockIdx.y, w = blockIdx.x, lane = threadIdx.x;
+    const int nw = n_expert >> 5;
+    const float* l = logits + (size_t) t * n_expert;
+    float mx = -INFINITY;   // the max over every logit: exact, order-independent
+    for (int e = lane; e < n_expert; e += 32) mx = fmaxf(mx, l[e]);
+    for (int off = 16; off > 0; off >>= 1) mx = fmaxf(mx, __shfl_xor_sync(0xffffffffu, mx, off));
+    double* ex = g_rmb_ex[slot][t];
+    {
+        const int e = w * 32 + lane;
+        const double x = exp((double) l[e] - (double) mx);
+        ex[e] = x;
+        double part = 0.0;
+        part += x;
+        for (int off = 16; off > 0; off >>= 1) part += __shfl_xor_sync(0xffffffffu, part, off);
+        if (lane == 0) g_rmb_dred[slot][t][w] = part;
+    }
+    __threadfence();
+    unsigned prev = 0;
+    if (lane == 0) prev = atomicAdd(&g_rmb_cnt[slot][t], 1u);
+    prev = __shfl_sync(0xffffffffu, prev, 0);
+    if (prev != (unsigned) nw - 1u) return;
+    __threadfence();
+    if (lane == 0) g_rmb_cnt[slot][t] = 0u;   // for the next call (and graph replay)
+    double tot = 0.0;
+    for (int i = 0; i < nw; ++i) tot += __ldcg(&g_rmb_dred[slot][t][i]);
+    const double lo = tot * (1.0 - 0x1p-40), hi = tot * (1.0 + 0x1p-40);
+    const float f_lo = (float) (1.0 / hi), f_hi = (float) (1.0 / lo);
+    float inv;
+    if (!FORCE_SERIAL && tot >= 1.0 && hi < 1e300 && f_lo == f_hi) {
+        inv = f_lo;
+    } else {
+        double sum = 0.0;
+        for (int e = 0; e < n_expert; ++e) sum += __ldcg(&ex[e]);
+        inv = (float) (1.0 / sum);
+    }
+    constexpr int PER = 16;
+    float pv[PER];
+    unsigned live = 0;
+#pragma unroll
+    for (int j = 0; j < PER; ++j) {
+        const int e = lane + 32 * j;
+        pv[j] = -INFINITY;
+        if (e < n_expert) { pv[j] = (float) (__ldcg(&ex[e]) * inv); live |= 1u << j; }
+    }
+    float my_w = 0.0f;
+    int my_id = 0, nsel = 0;
+    for (int i = 0; i < k; ++i) {
+        float bv = -INFINITY;
+        int bi = n_expert;
+#pragma unroll
+        for (int j = 0; j < PER; ++j)
+            if (((live >> j) & 1u) && pv[j] > bv) { bv = pv[j]; bi = lane + 32 * j; }
+        for (int off = 16; off > 0; off >>= 1) {
+            const float ov = __shfl_xor_sync(0xffffffffu, bv, off);
+            const int oi = __shfl_xor_sync(0xffffffffu, bi, off);
+            if (ov > bv || (ov == bv && oi < bi)) { bv = ov; bi = oi; }
+        }
+        if (bi >= n_expert) break;
+        if ((bi & 31) == lane) live &= ~(1u << (bi >> 5));
+        if (lane == i) { my_w = bv; my_id = bi; }
+        nsel = i + 1;
+    }
+    if (nsel == k) {
+        double s = 0.0;
+        for (int i = 0; i < k; ++i) s += (double) __shfl_sync(0xffffffffu, my_w, i);
+        const double sc = fmax(s, 6.103515625e-05);       // 2**-14
+        if (lane < k) {
+            ids[(size_t) t * k + lane] = my_id;
+            weights[(size_t) t * k + lane] = (float) ((double) my_w / sc);
+        }
+    } else {
+        if (lane < nsel) { ids[(size_t) t * k + lane] = my_id; weights[(size_t) t * k + lane] = my_w; }
+        __threadfence();
+        if (lane == 0) {
+            double s = 0.0;
+            for (int i = 0; i < k; ++i) s += (double) weights[(size_t) t * k + i];
+            const double sc = fmax(s, 6.103515625e-05);
+            for (int i = 0; i < k; ++i)
+                weights[(size_t) t * k + i] = (float) ((double) weights[(size_t) t * k + i] / sc);
+        }
+    }
+}
+
+// the slot of a logits buffer, -1 when the table is full or the call is out of the kernel's shape
+int rmb_slot(const float* logits, int n_tokens, int n_expert, int k) {
+    if (n_tokens <= 0 || n_tokens > RMB_T || n_expert <= 64 || n_expert > RMB_E || (n_expert & 31) != 0 || k <= 0 || k > 32)
+        return -1;
+    static std::mutex mu;
+    static std::unordered_map<const float*, int> slots;
+    std::lock_guard<std::mutex> g(mu);
+    const auto it = slots.find(logits);
+    if (it != slots.end()) return it->second;
+    if ((int) slots.size() >= RMB_SLOTS) return -1;
+    const int n = (int) slots.size();
+    slots.emplace(logits, n);
+    return n;
+}
+
+bool launch_mb(const float* logits, int n_tokens, int n_expert, int k, int* ids, float* weights, void* stream, bool serial) {
+    const int slot = rmb_slot(logits, n_tokens, n_expert, k);
+    if (slot < 0) return false;
+    const dim3 grid((unsigned) (n_expert / 32), (unsigned) n_tokens);
+    if (serial) router_top10_mb_kernel<true><<<grid, 32, 0, (cudaStream_t) stream>>>(logits, n_tokens, n_expert, k, ids, weights, slot);
+    else router_top10_mb_kernel<false><<<grid, 32, 0, (cudaStream_t) stream>>>(logits, n_tokens, n_expert, k, ids, weights, slot);
+    return true;
+}
+
 void launch_generic(const float* logits, int n_tokens, int n_expert, int k, int* ids, float* weights, void* stream,
                     int mode) {   // mode 0: router_top10_kernel, 1: the HIP fast kernel, 2: the fast kernel's serial path
     int threads = n_expert < RT_MAX_THREADS ? n_expert : RT_MAX_THREADS;
@@ -401,22 +528,19 @@ void launch_generic(const float* logits, int n_tokens, int n_expert, int k, int*
     router_top10_kernel<<<(unsigned) n_tokens, threads, smem, (cudaStream_t) stream>>>(
         logits, n_tokens, n_expert, k, ids, weights);
 }
-#endif
 
 }  // namespace
 
 bool router_top10_variant(const float* logits, int n_tokens, int n_expert, int k, int* ids, float* weights,
                           void* stream, int variant) {
-#if defined(__HIPCC__)
     if (n_tokens <= 0 || n_expert <= 64 || n_expert > 512 || k <= 0 || k > 32) return false;
-    if (variant < 0 || variant > 2) return false;
+    if (variant < 0 || variant > 4) return false;
+    if (variant >= 3) {   // qwen4-perf: 3 the multi-block kernel, 4 its serial path
+        if (!launch_mb(logits, n_tokens, n_expert, k, ids, weights, stream, variant == 4)) return false;
+        return cudaGetLastError() == cudaSuccess;
+    }
     launch_generic(logits, n_tokens, n_expert, k, ids, weights, stream, variant);
     return cudaGetLastError() == cudaSuccess;
-#else
-    (void) logits; (void) n_tokens; (void) n_expert; (void) k; (void) ids; (void) weights; (void) stream;
-    (void) variant;
-    return false;
-#endif
 }
 
 void router_top10(const float* logits, int n_tokens, int n_expert, int k, int* ids, float* weights,
@@ -444,6 +568,25 @@ void router_top10(const float* logits, int n_tokens, int n_expert, int k, int* i
                     std::exit(1);
                 }
             }
+            return;
+        }
+    }
+#endif
+#if !defined(__HIPCC__)
+    {   // qwen4-perf: the S6 kernel on CUDA (bitwise router_top10_kernel: tests/cuda/router_fast.cu).  2x RTX 3060, Qwen4 256 x 8:
+        // the per-call time was 22-26 us, almost all of it the serial FP64 sum and the k block-barrier passes.
+        static const bool fast = [] { const char* v = std::getenv("STRATA_ROUTER_FAST"); return v != nullptr && v[0] == '1'; }();
+        // STRATA_ROUTER_MB=1: the multi-block form of the fast kernel where the call fits it (bitwise the same)
+        static const bool mb = [] { const char* v = std::getenv("STRATA_ROUTER_MB"); return v != nullptr && v[0] == '1'; }();
+        if (fast && n_tokens > 0 && n_expert > 64 && n_expert <= 512 && k > 0 && k <= 32) {
+            if (!(mb && launch_mb(logits, n_tokens, n_expert, k, ids, weights, stream, false)))
+                launch_generic(logits, n_tokens, n_expert, k, ids, weights, stream, 1);
+            const cudaError_t e = cudaGetLastError();
+            if (e != cudaSuccess) {
+                std::fprintf(stderr, "router_top10 launch: %s\n", cudaGetErrorString(e));
+                std::exit(1);
+            }
+            if (stream == nullptr && cudaDeviceSynchronize() != cudaSuccess) std::exit(1);
             return;
         }
     }

@@ -1548,6 +1548,80 @@ __global__ void b6_mmvq_rows_kernel(const typename F::Block* __restrict__ w, con
     }
 }
 
+// qwen4-perf STRATA_B6_WARP=1: b6_mmvq_rows_kernel's sums with one warp a row (RW rows a warp) instead of a block of
+// WARPS warps a ROWS rows.  Lane l plays thread 32 v + l of the b6 block for v = 0 .. WARPS - 1 in turn: the same
+// kbx / kqs, the same per-thread sums in the same order, then warp 0's tmp + partial[0] + partial[1] + partial[2]
+// as ((t0 + t1) + t2) + t3 and the same warp_sum, so every output is bitwise b6_mmvq_rows_kernel's.  No shared
+// memory and no __syncthreads: all of a row's weight loads (NIT x WARPS per lane) are issued before the first dot,
+// where the b6 block keeps one Q6_K block a thread in flight and waits at a barrier; at n_in 2048 (the head, the
+// shared expert) the b6 block also leaves half its threads idle on the K-quants (BPI 16 > 8 blocks a row).
+template<typename F, int NCOLS, int NIT, int RW>
+__launch_bounds__(256)
+__global__ void b6_warp_kernel(const typename F::Block* __restrict__ w, const Q81Block* __restrict__ x,
+                               float* __restrict__ y, int n_in, int n_out) {
+    using XB = B6X<F>;
+    const int lane = int(threadIdx.x) & 31;
+    const int row0 = ((int(blockIdx.x) * int(blockDim.x) + int(threadIdx.x)) >> 5) * RW;
+    if (row0 >= n_out) return;
+    const int blocks_per_row = n_in / F::DIV;
+    const int x_stride = n_in / Q8K;
+    float tot[NCOLS][RW];
+#pragma unroll
+    for (int v = 0; v < WARPS; ++v) {
+        const int tid = WARP * v + lane;
+        const int kqs = F::kqs(tid);
+        float tmp[NCOLS][RW] = {};
+#pragma unroll
+        for (int it = 0; it < NIT; ++it) {
+            const int kbx = tid / F::T + F::BPI * it;
+            if (kbx < blocks_per_row) {
+                const int kby = kbx * F::KBY;
+                typename XB::X xv[NCOLS];
+#pragma unroll
+                for (int j = 0; j < NCOLS; ++j) xv[j] = XB::xload(x + std::size_t(j) * x_stride + kby, kqs);
+#pragma unroll
+                for (int i = 0; i < RW; ++i) {
+                    if (row0 + i < n_out) {
+                        const typename XB::W wv = XB::wload(w + std::size_t(row0 + i) * blocks_per_row + kbx, kqs);
+#pragma unroll
+                        for (int j = 0; j < NCOLS; ++j) tmp[j][i] += XB::dot(wv, xv[j]);
+                    }
+                }
+            }
+        }
+#pragma unroll
+        for (int j = 0; j < NCOLS; ++j)
+#pragma unroll
+            for (int i = 0; i < RW; ++i) tot[j][i] = v == 0 ? tmp[j][i] : tot[j][i] + tmp[j][i];
+    }
+#pragma unroll
+    for (int j = 0; j < NCOLS; ++j) {
+#pragma unroll
+        for (int i = 0; i < RW; ++i) {
+            const float r = warp_sum(tot[j][i]);
+            if (lane == i && row0 + i < n_out) y[std::size_t(j) * n_out + row0 + i] = r;
+        }
+    }
+}
+static int b6_warp_rows() {   // STRATA_B6_WARP: 0 off (default), 1 = one row a warp, 2 = two rows a warp
+    static const int v = [] { const char* e = std::getenv("STRATA_B6_WARP"); const int x = e ? std::atoi(e) : 0; return x == 1 || x == 2 || x == 3 || x == 4 ? x : 0; }();
+    return v;
+}
+template<typename F, int NCOLS, int NIT>
+void b6_warp_launch_rw(const typename F::Block* w, const Q81Block* x, float* y, int n_in, int n_out, cudaStream_t s) {
+    // STRATA_B6_WARP=2: two rows a warp on the large matrices (the head) only - a small one (the shared expert, 512 or
+    // 2048 rows) takes a row a warp in blocks of 4 warps, else it fills too few blocks for the card
+    // (qwen4-perf: 3 = 2 rows a warp in blocks of 4 warps, 4 = 4 rows a warp, on the large matrices; the same sums)
+    const int mode = b6_warp_rows();
+    const int rw = n_out >= 16384 ? (mode == 4 ? 4 : mode >= 2 ? 2 : 1) : 1;
+    const unsigned warps = unsigned((n_out + rw - 1) / rw);
+    const int bw = n_out >= 16384 && mode != 3 ? 8 : 4;
+    const unsigned blocks = (warps + bw - 1) / bw;
+    if (rw == 4) b6_warp_kernel<F, NCOLS, NIT, 4><<<blocks, 32 * bw, 0, s>>>(w, x, y, n_in, n_out);
+    else if (rw == 2) b6_warp_kernel<F, NCOLS, NIT, 2><<<blocks, 32 * bw, 0, s>>>(w, x, y, n_in, n_out);
+    else b6_warp_kernel<F, NCOLS, NIT, 1><<<blocks, 32 * bw, 0, s>>>(w, x, y, n_in, n_out);
+}
+
 // the B6 launch for a format that has a B6X: true when it ran.  g_b6_rows: 1 = 2 rows per block (the fastest on both
 // cards in b6_mmvq_bench), else 2 / 4 / 8 rows.
 template<typename F, int NCOLS>
@@ -1558,6 +1632,12 @@ bool b6_launch(const typename F::Block* w, const Q81Block* x, float* y, int n_in
         // b6_rows_mode() > 0 takes precedence over s26_tsum_on() on B6 formats so STRATA_TSUM=1 stays active on
         // HC Q8 (fused_gr.cu), BF16, and non-B6 MMVQ formats.
         if (b6_rows_mode() <= 0 || !g_multi_exact || n_in / F::DIV < 1) return false;
+        if (b6_warp_rows() > 0 && NCOLS <= 4) {   // qwen4-perf: bitwise the rows kernel below
+            const int bpr = n_in / F::DIV;
+            const int nit = (bpr + F::BPI - 1) / F::BPI;
+            if (nit == 1) { b6_warp_launch_rw<F, NCOLS, 1>(w, x, y, n_in, n_out, s); return true; }
+            if (nit == 2) { b6_warp_launch_rw<F, NCOLS, 2>(w, x, y, n_in, n_out, s); return true; }
+        }
         const int rows = b6_rows_mode() == 1 ? 2 : b6_rows_mode();
         const dim3 threads(WARP, WARPS);
         if (rows == 2)
