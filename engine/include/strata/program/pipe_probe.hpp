@@ -101,6 +101,10 @@ public:
             last_launch_[k] = t;
         }
     }
+    /// qwen4-perf: a free-form trace event ("<kind> <a> <time_us> <b>"), e.g. a draft chain launched / landed.
+    void mark(char kind, int a, int b) {
+        if (trace_ != nullptr) std::fprintf(trace_, "%c %d %.3f %d\n", kind, a, us(Clock::now()), b);
+    }
     /// Print and reset (the batch summary line calls it when the loop goes idle).
     void flush() {
         if (!timing_) return;

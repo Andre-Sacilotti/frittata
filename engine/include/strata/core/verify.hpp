@@ -296,6 +296,10 @@ public:
     bool deferred_commit_on() const { return dc_rows_ > 0; }
     /// The window over the slots `rows` (a slot's rows contiguous) at hand-off rows [hbase, hbase + S), its save right
     /// behind it, and no commit (batch_commit_rows, after the verdict).  The PLE history advances at the commit.
+    /// qwen4-perf: issue the PLE table reads of a window that batch_launch_rows(rows, S, .., tokens, ..) will stage
+    /// (the same rows stage_batch gathers, from the slots' current hash history), so its gather finds them in flight
+    /// or done.  A hint only: a window whose tokens differ gathers as before.  Nothing on a stage without the PLE block.
+    void ple_prefetch_rows(const int* rows, int S, const int32_t* tokens);
     bool batch_launch_rows(const int* rows, int S, int hbase, const int32_t* tokens, const int64_t* pos,
                            std::string& err);
     /// Queue the commit of that window's accepted prefixes on this stage's stream (no host wait): `keep` per slot ID,
@@ -625,6 +629,12 @@ private:
     unsigned long long* slot_off_d_ = nullptr;   ///< E-6: the slot offsets on the device
     int64_t lb_ = 0, le_ = -1;           ///< set_stage: the layers this verifier runs (-1: to the last)
     int handoff_rows_ = 0;               ///< set_handoff_rows (0: kVerifyNarrowT)
+    /// qwen4-perf STRATA_PLE_AFTER_LAUNCH=1: batch_launch_rows gathers the window's PLE rows after its graph launch (the
+    /// graph's layer 0 waits on the host flag before layer 1 copies them), as the solo path does - stage_batch only
+    /// computes the rows then (pend_ple_*)
+    bool ple_after_launch_ = false;
+    int pend_ple_n_ = 0;
+    std::vector<uint32_t> pend_ple_rows_;
     const float* hand_in_ = nullptr;
     float* hand_out_ = nullptr;
     uint32_t* hflag_in_h_ = nullptr;     ///< set_handoff_flags: the incoming hand-off's ready word (host / device)

@@ -2850,8 +2850,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 NativeExpertLayout L = native_expert_layout(f.gu_type, f.d_type, f.n_embd, f.n_ff);
 #endif
                 if (f.had_d) { L.had_block = f.had_block; L.d_signs = had_sh_; }   // APR: h is rotated in there
+                native_expert_set_group_max(n);   // (qwen4-perf STRATA_EXP_CH=9: a group holds <= n entries)
                 native_expert_grouped(L, gp, gs, gn, p_dst, p_tok, cap, cap,
                                       nat_xq_ + (size_t) tb * (N / 32) * 36, hit_scratch_, dst_buf, cs, gy);
+                native_expert_set_group_max(0);
             } else {
                 moe_grouped_s2_window(gp, gs, gn, p_dst, p_tok, cap, cap, hit_xq_ + (size_t) tb * (N / 32) * 34,
                                       hit_xs_ + (size_t) tb * (N / 32), hit_scratch_, dst_buf, cs, n);   // (a group holds <= n entries)
@@ -5053,16 +5055,64 @@ bool Verifier::batch_launch_rows(const int* rows, int S, int hbase, const int32_
     if (dc_rows_ < 1) { err = "verify: batch_launch_rows without init_deferred_commit"; return false; }
     if (b_running_) { err = "verify: batch_launch_rows while this stage is busy"; return false; }
     if (S < 1 || hbase < 0 || hbase + S > dc_rows_) { err = "verify: a pipelined window outside the saved rows"; return false; }
+    // qwen4-perf STRATA_LAUNCH_PROF=1: where a pipelined launch's host time goes (per stage, every 400 launches)
+    static const bool lprof = std::getenv("STRATA_LAUNCH_PROF") != nullptr;
+    Clock::time_point lp[6];
+    if (lprof) lp[0] = Clock::now();
     if (pre_launch_ && !pre_launch_(cs_, err)) return false;
+    if (lprof) lp[1] = Clock::now();
+    static const bool ple_after = [] { const char* v = std::getenv("STRATA_PLE_AFTER_LAUNCH"); return v != nullptr && v[0] == '1'; }();
     staging_deferred_ = true;
+    ple_after_launch_ = ple_after;
+    pend_ple_n_ = 0;
     const bool staged = stage_batch(rows, S, hbase, tokens, pos, err);
+    ple_after_launch_ = false;
     staging_deferred_ = false;
+    if (lprof) lp[2] = Clock::now();
     if (!staged || !capture_deferred(rows, S, hbase, err)) return false;
+    if (lprof) lp[3] = Clock::now();
     const auto key = bkey(rows, S, hbase);
     cudaError_t le = cudaGraphLaunch(exec_bm_[key], cs_);
+    if (lprof) lp[4] = Clock::now();
     if (le == cudaSuccess) le = cudaGraphLaunch(save_bm_[key], cs_);   // the rows the commit replays, kept for it
     if (le != cudaSuccess) { err = std::string("verify: batch launch: ") + cudaGetErrorString(le); return false; }
     (void) cudaStreamQuery(cs_);
+    Clock::time_point lp_g0{};
+    if (lprof) lp_g0 = Clock::now();
+    if (pend_ple_n_ > 0) {
+        // STRATA_PLE_AFTER_LAUNCH: the PLE rows while layer 0 runs.  The graph's layer 0 ends on wait_flag_ge(flag, 1)
+        // and layer 1's pre copies h_ple_ after it; the flag (zeroed by stage_batch) is raised by batch_serve, which
+        // runs only once b_running_ is set below - after these writes and their fence.
+        const int n = pend_ple_n_;
+        pend_ple_n_ = 0;
+        if (!ss_->ple.table->gather_batch(pend_ple_rows_.data(), (size_t) n, h_ple_, err)) return false;
+        std::atomic_thread_fence(std::memory_order_seq_cst);
+        strata_store_fence();
+    }
+    if (lprof) {
+        lp[5] = Clock::now();
+        static thread_local double acc[2][5] = {};
+        static thread_local double gacc[2] = {};
+        static thread_local int n[2] = {};
+        const int st = lb_ == 0 ? 0 : 1;
+        for (int i = 0; i < 5; ++i) acc[st][i] += std::chrono::duration<double, std::milli>(lp[i + 1] - lp[i]).count();
+        gacc[st] += std::chrono::duration<double, std::milli>(lp[5] - lp_g0).count();
+        if (n[st] + 1 == 400) {
+            std::fprintf(stderr, "strata launch-prof: stage %d: of save+query, the PLE gather after the launch %.3f ms a launch\n", st, gacc[st] / 400);
+            gacc[st] = 0;
+            if (ss_ != nullptr && ss_->ple.table != nullptr) {
+                const std::string io = ss_->ple.table->io_report();
+                if (!io.empty()) std::fprintf(stderr, "strata launch-prof: %s\n", io.c_str());
+            }
+        }
+        if (++n[st] == 400) {
+            std::fprintf(stderr, "strata launch-prof: stage %d (layers %lld..): pre_launch %.3f  stage_batch %.3f  capture_deferred %.3f  "
+                                 "graph %.3f  save+query %.3f ms a launch\n", st, (long long) lb_, acc[st][0] / 400, acc[st][1] / 400,
+                         acc[st][2] / 400, acc[st][3] / 400, acc[st][4] / 400);
+            n[st] = 0;
+            for (double& x : acc[st]) x = 0;
+        }
+    }
     b_k_ = 0;
     b_steps_ = le_ - lb_;
     ring_now();
@@ -5339,6 +5389,23 @@ bool Verifier::prepare(int T, bool& no_vram, std::string& err) {
 #endif
 }
 
+void Verifier::ple_prefetch_rows(const int* rows, int S, const int32_t* tokens) {
+    using namespace strata::kernels;
+    if (S < 1 || S > (int) kVerifyMaxT || ss_ == nullptr || !ss_->ple.ready() || !ple_stage()) return;
+    uint32_t ple_rows[kVerifyMaxT * PLE_N_HEADS];
+    for (int t = 0; t < S; ++t) {   // stage_batch's rows, the same history rule
+        if (rows[t] < 0 || rows[t] >= (int) slots_.size()) return;
+        const SessionState& sx = *slots_[(size_t) rows[t]];
+        int32_t prev[2] = {sx.ple_prev[0], sx.ple_prev[1]};
+        if (t > 0 && rows[t] == rows[t - 1]) {
+            prev[0] = t > 1 && rows[t - 2] == rows[t] ? tokens[t - 2] : sx.ple_prev[1];
+            prev[1] = tokens[t - 1];
+        }
+        ngram_rows(&tokens[t], prev, 1, ss_->ple.consts, ple_rows + t * PLE_N_HEADS);
+    }
+    for (int t = 0; t < S; ++t) ss_->ple.table->prefetch_rows(ple_rows + t * PLE_N_HEADS);
+}
+
 bool Verifier::stage_batch(const int* rows, int S, int hbase, const int32_t* tokens, const int64_t* pos,
                            std::string& err) {
     using namespace strata::kernels;
@@ -5357,7 +5424,11 @@ bool Verifier::stage_batch(const int* rows, int S, int hbase, const int32_t* tok
             err = "verify: slot " + std::to_string(rows[t]) + " runs past its context";
             return false;
         }
+    static const bool sb_prof = std::getenv("STRATA_LAUNCH_PROF") != nullptr;   // qwen4-perf: stage_batch's parts
+    Clock::time_point sbp[5];
+    if (sb_prof) sbp[0] = Clock::now();
     refresh_ar();
+    if (sb_prof) sbp[1] = Clock::now();
     // --batch-mtp only (limit 0 = 0.1.39: no eviction): slot rotation creates new layouts; bound the captured graph
     // pairs, evicting the least recently used layout.  Without a limit the same eviction frees VRAM for a capture.
     const auto key = bkey(rows, S, hbase);
@@ -5369,6 +5440,7 @@ bool Verifier::stage_batch(const int* rows, int S, int hbase, const int32_t* tok
     // (a pipelined window that commits after the verdict has its own commit graph: capture_deferred)
     if (!capture_batch(rows, S, hbase, err) || (!staging_deferred_ && !capture_commit_batch(rows, S, hbase, err)))
         return false;
+    if (sb_prof) sbp[2] = Clock::now();
     const Clock::time_point t0 = Clock::now();
     const QsaShapes s = shapes_of(g);
     for (int t = 0; t < S; ++t) {
@@ -5391,7 +5463,23 @@ bool Verifier::stage_batch(const int* rows, int S, int hbase, const int32_t* tok
             }
             ngram_rows(&tokens[t], prev, 1, ss_->ple.consts, ple_rows + t * PLE_N_HEADS);
         }
-        if (!ss_->ple.table->gather_batch(ple_rows, (size_t) S, h_ple_, err)) return false;
+        if (sb_prof) sbp[3] = Clock::now();
+        if (ple_after_launch_) {   // batch_launch_rows gathers them behind the launch
+            pend_ple_rows_.assign(ple_rows, ple_rows + (size_t) S * PLE_N_HEADS);
+            pend_ple_n_ = S;
+        } else if (!ss_->ple.table->gather_batch(ple_rows, (size_t) S, h_ple_, err)) return false;
+        if (sb_prof) {
+            sbp[4] = Clock::now();
+            static thread_local double acc[4] = {};
+            static thread_local int n = 0;
+            for (int i = 0; i < 4; ++i) acc[i] += std::chrono::duration<double, std::milli>(sbp[i + 1] - sbp[i]).count();
+            if (++n == 400) {
+                std::fprintf(stderr, "strata launch-prof: stage_batch (PLE stage): refresh_ar %.3f  capture %.3f  fill %.3f  ple gather %.3f ms\n",
+                             acc[0] / 400, acc[1] / 400, acc[2] / 400, acc[3] / 400);
+                n = 0;
+                for (double& x : acc) x = 0;
+            }
+        }
     }
     // Each slot owns a contiguous group. The default commit keeps all its rows; speculative
     // decoding may change the prefix length after comparing the draft with these picks.

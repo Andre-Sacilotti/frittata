@@ -17795,6 +17795,7 @@ int main(int argc, char** argv) {
         std::atomic<bool> bell_waiting{false};
         // STRATA_PIPED_MTP: a slot whose next proposals are drafting (its chain in flight on the drafter's stream), and
         // per slot the event after the copy of its rows on the last stage's stream, which the chain waits for
+        strata::program::PipeProbe p4(n_pipe, pg.size());
         std::vector<char> pm_drafting(bs.size(), 0);
         std::vector<int> pm_all_kept(bs.size(), 0);   // (STRATA_SLOT_READ_AHEAD: a forced window's rows per slot, for its commits)
         std::vector<cudaEvent_t> pm_copied(pmtp ? bs.size() : 0, nullptr);
@@ -17816,6 +17817,7 @@ int main(int argc, char** argv) {
                 if (!wait) return 0;
             }
             pm_drafting[(size_t) b] = 0;
+            p4.mark('P', b, 0);   // (qwen4-perf trace: the slot's chain landed)
             // the first proposal always; another while the draft layer was at least --spec-min-p sure of the one before
             // (the solo path's rule, MtpDrafter::draft)
             BSlot& sl = bs[(size_t) b];
@@ -18153,6 +18155,7 @@ int main(int argc, char** argv) {
                     return false;
                 }
                 pm_drafting[(size_t) blk.b] = 1;
+                p4.mark('C', blk.b, 0);   // (qwen4-perf trace: the slot's chain launched)
             }
             return true;
         };
@@ -18201,7 +18204,7 @@ int main(int argc, char** argv) {
             return strata::program::batch_groups::pipe_adapt_due(p);
         };
         // STRATA_P4_TIMING=1 / STRATA_P4_TRACE=PATH: where a pipelined window's time goes (pipe_probe.hpp; off: a branch)
-        strata::program::PipeProbe p4(n_pipe, pg.size());
+        std::vector<uint64_t> pf_sig(pg.size(), 0);   // STRATA_PIPE_PLE_PREFETCH: the window each group's prefetch was for
         // one turn: serve every running stage, hand finished groups on, start what can start
         auto pump = [&](bool may_start) -> bool {
             ++pipe_tick;
@@ -18295,8 +18298,61 @@ int main(int argc, char** argv) {
                 report_batch_window(G.S, G.active, !pipe_inflight() && !batch_on(), G.started);
                 pc.window(G.S, G.active);
             }
+            // qwen4-perf STRATA_PIPE_PLE_PREFETCH=1: while stage 0 runs a window, the PLE rows of the window it takes next
+            // are read as soon as that window's tokens are decided (its verdict and drafts in): stage_batch's gather of
+            // them sat on the launch, ~0.6 ms of host time with stage 0 idle every window.  A hint (PleTable::prefetch_rows):
+            // a window whose tokens changed meanwhile gathers its own rows as before.
+            static const bool ple_pf = [] { const char* v = std::getenv("STRATA_PIPE_PLE_PREFETCH"); return v != nullptr && v[0] == '1'; }();
+            if (ple_pf && pmtp && n_pipe > 1 && stage_group[0] >= 0 && may_start) {
+                for (int j = 0; j < (int) pg.size(); ++j) {
+                    const int gi = (int) ((rr + j) % (int64_t) pg.size());
+                    if (pg[(size_t) gi].inflight || !group_active(gi)) continue;
+                    // (a slot whose drafts are still being made: its first token's rows now, the drafts' when they land)
+                    bool ready = true, planned = true;
+                    for (int t = 0; t < GS && ready; ++t) {
+                        const int b = gi * GS + t;
+                        if (bs[(size_t) b].active && bs[(size_t) b].rd_on) ready = false;
+                        else {
+                            const int dr = pmtp_plan(b);
+                            if (dr < 0) ready = false;
+                            else if (dr == 0) planned = false;
+                        }
+                    }
+                    if (ready) {
+                        int prow[strata::kernels::kVerifyMaxT];
+                        int32_t ptok[strata::kernels::kVerifyMaxT];
+                        int pS = 0;
+                        uint64_t sig = 1469598103934665603ull ^ (uint64_t) gi;
+                        for (int t = 0; t < GS; ++t) {
+                            const int b = gi * GS + t;
+                            const BSlot& sl = bs[(size_t) b];
+                            if (!sl.active || pS >= (int) strata::kernels::kVerifyMaxT) continue;
+                            prow[pS] = b; ptok[pS] = sl.x; ++pS;
+                            sig = (sig ^ (uint64_t) sl.p) * 1099511628211ull;
+                            const int nd = sl.stop || !planned ? 0 : (int) std::max<int64_t>(0, std::min<int64_t>(
+                                sl.w_n, std::min<int64_t>(strata::core::slot_cap(sl.max_new, sl.hold) - sl.produced - 1,
+                                                          o.max_context - sl.p - 2)));
+                            for (int jj = 0; jj < nd && pS < (int) strata::kernels::kVerifyMaxT; ++jj) {
+                                prow[pS] = b;
+                                ptok[pS] = sl.w_lk ? sl.lk_tok[(size_t) jj] : sl.draft[(size_t) jj];
+                                ++pS;
+                            }
+                        }
+                        for (int t = 0; t < pS; ++t) sig = (sig ^ (uint64_t) (uint32_t) ptok[t] ^ ((uint64_t) prow[t] << 32)) * 1099511628211ull;
+                        if (pS > 0 && pf_sig[(size_t) gi] != sig) {
+                            pf_sig[(size_t) gi] = sig;
+                            stage_verifier(0).ple_prefetch_rows(prow, pS, ptok);
+                        }
+                    }
+                    break;   // the group stage 0 takes next only
+                }
+            }
             // start waiting groups on free stages, the longest waiting first; a new step on stage 0 round-robin
-            for (int k = n_pipe - 1; k >= 0; --k) {
+            // (qwen4-perf STRATA_PIPE_FIRST0=1: stage 0 is offered first - a launch costs the host ~0.6 ms, and with
+            // the first card the slower stage, launching the last stage first left it idle that long every window)
+            static const bool first0 = [] { const char* v = std::getenv("STRATA_PIPE_FIRST0"); return v != nullptr && v[0] == '1'; }();
+            for (int kk = 0; kk < n_pipe; ++kk) {
+                const int k = first0 ? kk : n_pipe - 1 - kk;
                 if (stage_group[(size_t) k] >= 0) continue;
                 int pick = -1;
                 if (k > 0) {
