@@ -12063,6 +12063,10 @@ int main(int argc, char** argv) {
         strata::prefill::Prefill::arm_cpu_share(serve_share_pool,
                                                 serve_share_pool && serve_share_layout && serve_share_has_work);
     }
+    // the resident RAM mode with its whole complement (no RAM budget): every expert no GPU cache holds is in the RAM copy,
+    // so FileExpertSource::blob never reaches its recycled stage buffers (they serve only the pairs the copy lacks, counted
+    // as file reads).  STRATA_PIPED_CONCURRENT's staged-source rule does not apply then (see pr_conc below).
+    bool resident_whole = false;
     if (o.resident_cpu_experts) {
         int64_t lend_from = -1;
         if (o.prefill_chunk > 0 && !o.no_prefill_borrow && d_res != nullptr && xcache.slots() > 0) {
@@ -12236,6 +12240,7 @@ int main(int argc, char** argv) {
         src.budget_is_automatic(ram_fallback_resident);   // its clamp line then names no flag
         bool resident_ok = src.pin_cache_complement(xcache, err, o.resident_pin, stage_pairs, lend_from,
                                                     o.resident_headroom, o.resident_budget, &rank_all);
+        resident_whole = resident_ok && o.resident_budget == 0;   // (the soft mode's second try below keeps only what fits)
 #if defined(STRATA_USE_HIP) && defined(_WIN32)
         // cut = the RAM copy reached the cap (within 16 MiB: the ranked experts are taken while they fit, the last gap is under one expert's blob, about 4 MiB)
         if (uma_cap_applied && resident_ok && src.resident_bytes() + (16ull << 20) >= uma_cap) {
@@ -21197,6 +21202,14 @@ int main(int argc, char** argv) {
                         const char* x = std::getenv(k);
                         return x != nullptr && std::atoi(x) != 0;
                     };
+                    // the solo path's pipelined windows after a concurrent read: its next window timed out at layer 0 and the
+                    // engine stopped (2x RTX 3060, Qwen4 Q2, --mtp --spec 2 --pipeline-windows 2 with STRATA_PW_WITH_BATCH,
+                    // a 180K read beside one decoding slot; 2 of 2 runs).  The same read without --pipeline-windows ran clean.
+                    if (o.pipeline_windows > 0) {
+                        std::fprintf(stderr, "strata batch: STRATA_PIPED_CONCURRENT is off beside --pipeline-windows (the solo "
+                                             "path's next window timed out after a concurrent read; --pipeline-windows 0 keeps it)\n");
+                        return false;
+                    }
                     strata::program::ConcurrentReadSetup s;
                     s.prefill_help = env_on("STRATA_PREFILL_HELP");
                     s.split_mtp_batch = env_on("STRATA_SPLIT_MTP_BATCH");
@@ -21205,7 +21218,13 @@ int main(int argc, char** argv) {
                     // (--remote-expert-opt works only through a helper cache, so without one it does not count)
                     s.helper_caches = prefill_src != srcp;
                     for (int r = 0; r < 3; ++r) s.helper_caches |= o.expert_cache_remote[(size_t) r] > 0;
-                    s.staged_source = srcp == &src && src.stages_blobs();
+                    // the GGUF in place stages only the blobs its RAM copy lacks: with the whole resident copy
+                    // (resident_whole) there are none, so the read's thread and the windows never share a stage buffer
+                    s.staged_source = srcp == &src && src.stages_blobs() && !(resident_whole && src.complement_ready());
+                    if (srcp == &src && src.stages_blobs() && !s.staged_source)
+                        std::fprintf(stderr, "strata batch: STRATA_PIPED_CONCURRENT: the resident RAM copy holds every expert "
+                                             "no GPU holds (no staged blobs: %lld file reads so far)\n",
+                                     (long long) src.file_reads());
                     s.other_source = srcp != &src && srcp != &arena_src;
                     if (const char* why = strata::program::concurrent_read_off(s)) {
                         std::fprintf(stderr, "strata batch: STRATA_PIPED_CONCURRENT is off beside %s\n", why);

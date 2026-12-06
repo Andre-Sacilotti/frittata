@@ -68,6 +68,26 @@ int main() {
         CHECK(apply_parallel_defaults_cuda(true, 1).empty());
         CHECK(std::getenv("STRATA_QSA_SLOTS") == nullptr);
     }
+    {
+        // an explicit STRATA_PIPED_MTP keeps the default self-commit off (the two do not combine); =0 does not
+        const auto cuda = parallel_default_env_cuda(true, 4);
+        for (const auto& kv : cuda) unset(kv.first.c_str());
+        put("STRATA_PIPED_MTP", "1");
+        CHECK(apply_parallel_defaults_cuda(true, 2).size() == 8);
+        CHECK(std::getenv("STRATA_BATCH_SELF_COMMIT") == nullptr);
+        CHECK(std::getenv("STRATA_QSA_SLOTS") != nullptr);
+        for (const auto& kv : cuda) unset(kv.first.c_str());
+        put("STRATA_PIPED_MTP", "0");
+        CHECK(apply_parallel_defaults_cuda(true, 2).size() == 9);
+        CHECK(std::getenv("STRATA_BATCH_SELF_COMMIT") != nullptr);
+        for (const auto& kv : cuda) unset(kv.first.c_str());
+        put("STRATA_BATCH_SELF_COMMIT", "1");                       // the user's own setting is still kept
+        put("STRATA_PIPED_MTP", "1");
+        apply_parallel_defaults_cuda(true, 2);
+        CHECK(std::string(std::getenv("STRATA_BATCH_SELF_COMMIT")) == "1");
+        for (const auto& kv : cuda) unset(kv.first.c_str());
+        unset("STRATA_PIPED_MTP");
+    }
     // QUAL-GDN on Linux CUDA
     CHECK(gdn_default_env_cuda(true).size() == 2);
     CHECK(gdn_default_env_cuda(false).empty());

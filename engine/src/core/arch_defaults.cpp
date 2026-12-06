@@ -252,8 +252,14 @@ std::vector<std::pair<std::string, std::string>> parallel_default_env_cuda(bool 
 
 std::vector<std::string> apply_parallel_defaults_cuda(bool linux_cuda, int batch_slots) {
     std::vector<std::string> set;
+    // STRATA_PIPED_MTP (the pipelined groups' slot drafts) does not combine with STRATA_BATCH_SELF_COMMIT, so a default
+    // self-commit would turn an explicit STRATA_PIPED_MTP off.  The explicit ask wins: self-commit is left unset then
+    // (2x RTX 3060, Qwen4 Q2, 2 slots: 2 streams 65 -> 72 tok/s each with the drafts kept).
+    const char* pm = std::getenv("STRATA_PIPED_MTP");
+    const bool piped_mtp = pm != nullptr && pm[0] != '\0' && pm[0] != '0';
     for (const auto& kv : parallel_default_env_cuda(linux_cuda, batch_slots)) {
         if (std::getenv(kv.first.c_str()) != nullptr) continue;   // the user's setting wins, =0 included
+        if (piped_mtp && kv.first == "STRATA_BATCH_SELF_COMMIT") continue;
         set_default(kv);
         set.push_back(kv.first);
     }
