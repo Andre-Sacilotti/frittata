@@ -1085,6 +1085,13 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
     // DFlash2 taps: set_taps (the drafter) or STRATA_TAP_FILE (the research dump); off, and nothing is allocated or captured, otherwise
     const char* tap_path = std::getenv("STRATA_TAP_FILE");
     if (tap_path != nullptr && tap_path[0] == '\0') tap_path = nullptr;
+    // research dump only (no drafter claimed the taps): STRATA_TAP_STYLE=block-input records the next layer's input, the tap the
+    // Qwen4/RadixArk DFlash2 checkpoint was trained on (core/tap_plan.hpp), instead of the layer's completed output
+    if (tap_path != nullptr && tap_req_.empty()) {
+        strata::core::tap_plan::Style st = strata::core::tap_plan::Style::Output;
+        const char* ts = std::getenv("STRATA_TAP_STYLE");
+        if (ts != nullptr && strata::core::tap_plan::parse_style(ts, &st)) tap_block_ = st == strata::core::tap_plan::Style::BlockInput;
+    }
     // A layer split's stage taps the requested layers inside its own range [lb_, le_) into its own buffer [max_t][its taps][n_embd];
     // gather_taps() lands every stage's rows on the drafter's card.  The research dump (STRATA_TAP_FILE) needs the whole model in one verifier.
     const bool tap_whole = lb_ == 0 && le_ == g.n_layers;
@@ -1124,7 +1131,7 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
             for (size_t i = 0; i < list.size();) {
                 const size_t j = list.find(',', i);
                 const int l = std::atoi(list.substr(i, j == std::string::npos ? std::string::npos : j - i).c_str());
-                if (l >= 0 && l < g.n_layers - 1) tap_layers_.push_back(l);
+                if (l >= 0 && l < g.n_layers - 1) tap_layers_.push_back(tap_block_ ? l + 1 : l);
                 if (j == std::string::npos) break;
                 i = j + 1;
             }

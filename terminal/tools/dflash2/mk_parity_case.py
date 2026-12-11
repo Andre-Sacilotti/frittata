@@ -45,8 +45,10 @@ def main():
     vp = int(sys.argv[5]) if len(sys.argv) > 5 else 20000
     seed = int(sys.argv[6]) if len(sys.argv) > 6 else 1
     rng = np.random.default_rng(seed)
-    H, V = 2560, 248320
-    mask_id = 248077
+    import json
+    cfg = json.load(open(cfgp))
+    H, V = cfg["hidden_size"], cfg["vocab_size"]          # Flash-Next 2560, Qwen4 2048
+    mask_id = cfg["dflash_config"]["mask_token_id"]
     anchor = int(rng.integers(1000, 200000))
     taps = (rng.standard_normal((n_ctx, 5 * H)) * 1.0).astype(np.float32)
     emb = (rng.standard_normal((2, H)) * 1.0).astype(np.float32)
@@ -73,7 +75,7 @@ def main():
         pred = int(cand[i][j])
         toks.append(pred)
     with open(out, "wb") as f:
-        f.write(struct.pack("<4i", n_ctx, anchor, vp, 0))
+        f.write(struct.pack("<4i", n_ctx, anchor, vp, H))   # (H: 0 in the cases written before the Qwen4 port meant 2560)
         f.write(taps.tobytes())
         f.write(emb.tobytes())
         f.write(dvocab.tobytes())
