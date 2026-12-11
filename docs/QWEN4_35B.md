@@ -372,6 +372,26 @@ row cost even a drafter that is always right tops out near 180 tok/s at T 6, and
 ~118 above.  160 for one session needs the per-row verify cost about halved first (an nsys profile of T 4-6 windows
 says which kernels grow with T; `bench-perf/run_arm.py --nsys` + `analyze_trace.py`).
 
+**nsys, fixed windows** (`--draft-conf 0`, `--spec 2/4/6/8`, `--cuda-graph-trace=node`; `bench-perf/df2/prof*.sh`,
+`prof_diff.py`): the verify graph's span per GPU, us (nsys inflates it a little):
+
+| | T2 | T4 | T6 | T8 |
+|---|---|---|---|---|
+| GPU0 span | 6833 | 10080 | 14782 | 20160 |
+| GPU1 span | 6843 | 9672 | 14934 | 20283 |
+| GPU0 dense K-quant kernels | 1517 | 2137 | 8065 | 10032 |
+| GPU1 dense K-quant kernels | 2540 | 3459 | 9544 | 12266 |
+| GPU0 routed experts (gate/up + down) | 1803 | 3059 | 4179 | 5207 |
+
+Up to 4 columns the dense K-quant matrices (shared expert, projections, head) run the qwen4-perf kernels
+(`b6_warp_kernel`, `native_mmvq_il_pf_kernel`, `gr_up_q8_tc_pf_kernel`: `NCOLS <= 4`, `T <= 2..4`); at 5 and more
+they fall back to `b6_mmvq_rows_kernel`, 4-5 times slower, so a row costs 3.0 ms (both GPUs) from T2 to T4 and 5 ms
+past T4.  Extending those kernels to 8 columns would make T6 / T8 windows about 15-25% cheaper, worth an estimated
++5-8% for DFlash2 (~125 tok/s).  The routed experts grow ~1.1 ms a row over both GPUs, which is what reading a row's
+400 MB of experts at the card's bandwidth costs: even with dense kernels that do not grow with T at all, one session
+tops out near 150 tok/s on this layer split (the two cards take turns on every window).  160 needs both cards on every
+window (expert or tensor parallel), not a better drafter.
+
 **Not measured / not deployable as is:** DFlash2 runs here with one request slot; per-slot drafts on a layer split
 need `--batch-groups 1` (serial windows), so the production 2-slot pipelined aggregate would be lost.  Scripts:
 `bench-perf/df2/`.
