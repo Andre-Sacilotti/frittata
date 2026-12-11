@@ -309,7 +309,7 @@ GemmaRMSNorm, immediately before attention, shape [tokens, 2048] - vLLM captures
 the verifier's `mixed` buffer of layer `target + 1` and shifts the layer split's per-stage share and slot0 with it.
 The Metal engine refuses the flag (its window writes output taps only).
 
-**What still blocks the Qwen4 drafter in Strata's engine (not fixed here):** `Dflash2Drafter::load` refuses the
+**What blocked the Qwen4 drafter in Strata's engine (ported since: section 14):** `Dflash2Drafter::load` refuses the
 pack's geometry outright - `NH_ != 32 || NKV_ != 8 || HD_ != 128 || rank_ != 256 || N_ != 2560` - and that is not a
 conservative check: the attention kernel is written for 8 K/V heads x 4 query heads (32 queries) and the ring log's
 activation row is 2560 bytes.  The Qwen4 pack is 16 heads / 2 K/V heads / hidden 2048.  Running it needs a second
@@ -325,3 +325,53 @@ top-k per verify row, where vLLM's `index_share_for_mtp_iteration` reuses the an
 (a speed/accuracy trade-off to measure, not a correctness fix).  Per-slot DFlash2 drafts on a layer split still
 need serial windows (`--batch-groups 1`), where a draft-carrying window holds 8 rows: at 16 slots every row is a
 slot's token, so nothing is left to draft with - the reason `--batch-mtp` reads the same there.
+
+## 14. DFlash2 on Qwen4, ported and measured (2026-12-11, branch qwen4-df2)
+
+**Port.** The drafter now takes any pack whose shape the kernels take (head dim 128, query heads a multiple of 4
+per K/V head, rank 256, hidden a multiple of 512 up to 3072): the attention runs one block per group of 4 query
+heads and finds the group's K/V head (Qwen4: 16 queries over 2 K/V heads, so 8 per K/V head; Flash-Next's 32 / 8
+index exactly as before), and the dynamic-kernel row (4 x N / group), the attention partials and the ring log rows
+(N codes, N / 32 scales) follow the pack.  Pack: `terminal/tools/dflash2_pack.py` on RadixArk/Qwen4-35B-A3B-Dflash2
+@162f0a55 (Q8_0, 539 MB).  Parity against the torch port (`dflash2_parity`, 2300 context rows, past the 2048 window):
+final rows cos >= 0.998, 7 of 7 tokens equal, 2.1 ms a round.
+
+**Offline acceptance** (deterministic draft against a temperature-1 sample, top-p 0.95, top-k 20; tokens per round
+walking the text, full vocabulary; 4 English prompts, thinking on, 1536 tokens each):
+
+| block | code | refactor | explain | math | mean |
+|---|---|---|---|---|---|
+| 2 | 1.77 | 1.78 | 1.59 | 1.91 | 1.76 |
+| 4 | 2.66 | 2.77 | 2.09 | 3.40 | 2.73 |
+| 6 | 3.11 | 3.30 | 2.18 | 4.38 | 3.24 |
+| 8 | 3.29 | 3.51 | 2.21 | 5.09 | 3.53 |
+
+The enpt draft vocabulary costs about 0.1 at block 8.
+
+**Served, one session, layer split 22 over 2 x RTX 3060 at 1500 MHz** (`--draft dflash2 --draft-tap block-input
+--draft-fallback none --mtp-draft-vocab draft_vocab_enpt.bin`, parallel 1; 4 prompts x 2 seeds x 1024 tokens; tok/s
+over all tokens):
+
+| drafter | --spec | --draft-conf | tok/s | tokens/round | drafted/round | kept | ms/round |
+|---|---|---|---|---|---|---|---|
+| MTP rt-slim (production config) | 2 | - | 108.5 | 1.78 | 1.04 | 75% | 16.4 |
+| DFlash2 | 6 | 0.35 | 115.6 | 2.64 | 2.50 | 66% | 22.9 |
+| DFlash2 | 6 | 0.5 | **118.5** | 2.49 | 1.99 | 75% | 21.0 |
+| DFlash2 | 8 | 0.2 | 100.5 | 2.82 | 3.55 | 51% | 28.1 |
+| DFlash2 | 8 | 0.35 | 112.2 | 2.79 | 2.78 | 64% | 24.9 |
+| DFlash2 | 8 | 0.5 | 116.2 | 2.57 | 2.13 | 74% | 22.1 |
+| DFlash2 | 8 | 0.65 | 114.1 | 2.31 | 1.59 | 83% | 20.3 |
+| DFlash2 | 8 | 0.8 | 111.7 | 2.10 | 1.23 | 90% | 18.8 |
+
+Best: `--spec 6 --draft-conf 0.5`, +9% over the MTP (math 146, explain 97, about equal to the MTP on prose).
+
+**Where a round goes** (`STRATA_DECODE_TIMING=1`, 16 requests): verify = 7.3 + 3.8 x T ms (T = window rows), the
+DFlash2 draft 2.3 ms (MTP 0.8), commit 0.5.  The marginal verify row is the wall: 3.8 ms, while reading that row's
+experts once (8 of 256 x 40 layers x 1.25 MB = 400 MB) takes about 1.1 ms at the card's 360 GB/s.  With today's
+row cost even a drafter that is always right tops out near 180 tok/s at T 6, and the measured acceptance gives the
+~118 above.  160 for one session needs the per-row verify cost about halved first (an nsys profile of T 4-6 windows
+says which kernels grow with T; `bench-perf/run_arm.py --nsys` + `analyze_trace.py`).
+
+**Not measured / not deployable as is:** DFlash2 runs here with one request slot; per-slot drafts on a layer split
+need `--batch-groups 1` (serial windows), so the production 2-slot pipelined aggregate would be lost.  Scripts:
+`bench-perf/df2/`.
