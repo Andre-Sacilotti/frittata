@@ -1126,6 +1126,11 @@ class StrataEngine:
         # decoded (hidden thinking, a call's own spacing) is never sent back token for token (#6733)
         self.slot_prompt: list[list[int]] = [[] for _ in range(self.batch)]
         self.slot_used = [0.0] * self.batch
+        # The prompt of the last main-conversation request the solo path served (the engine's main session
+        # holds it).  A request that continues it must stay on the solo path even when a stale slot only
+        # shares the root prefix (the system prompt and tools): that prefix is not a conversation.
+        self.solo_prompt: list[int] = []
+        self.solo_used = 0.0
         self.slot_live: list[dict | None] = [None] * self.batch   # /metrics: the request in each slot
         # #1012: the admission state belongs to the server, not to one engine process.  restart() runs this again
         # while requests still wait on it (they hold these very objects), so it is made once and kept: new ones
@@ -2176,8 +2181,27 @@ class StrataEngine:
             return False
         with self.slot_cv:
             agreed = {}
-            return any(not self.slot_busy[b] and self._slot_prefix(b, prompt, agreed) >= self.SLOT_PREFIX_MIN
-                       for b in range(self.batch))
+            held = max((self._slot_prefix(b, prompt, agreed) for b in range(self.batch) if not self.slot_busy[b]),
+                       default=0)
+            if held < self.SLOT_PREFIX_MIN:
+                return False
+            # A slot that only shares the root prefix (the system prompt and tools every conversation of this
+            # client carries) does not hold this conversation.  When the solo path's main session continues the
+            # prompt further, read it there: otherwise a compaction right after a solo turn is captured by
+            # whichever slot ran another chat within PARALLEL_STICKY_S and read from the root (measured:
+            # 19409 tokens parked, 16415 read).  Inkling's prompt-end checkpoint is not TURN_ID-based; keep its
+            # routing as it was.
+            if not getattr(self, "inkling_engine", False) and self.solo_prompt and \
+                    time.time() - self.solo_used <= self.PARALLEL_STICKY_S:
+                p = self.solo_prompt
+                if self.TURN_ID in p:
+                    solo = len(p) - 1 - p[::-1].index(self.TURN_ID)
+                    if 0 < solo < len(prompt) and prompt[:solo] == p[:solo]:
+                        if solo >= held and os.environ.get("STRATA_DEBUG"):
+                            print(f"[strata] route: solo prompt continues {solo} tokens (best slot {held}); "
+                                  "keeping it on the solo path", flush=True)
+                        return held > solo
+            return True
 
     INKLING_ROUTE_MIN = 32       # a held prefix shorter than this does not decide the slot
 
@@ -2310,6 +2334,13 @@ class StrataEngine:
                 else:
                     solo = alone and left > 1 and not (not embeddings and self._turn_in_slot(prompt))
                 if solo:
+                    # The main session holds this prompt.  Remember it so a request that continues it (the next
+                    # turn, a compaction) is not captured by a stale slot that only shares the root prefix
+                    # (see _turn_in_slot).  A side request does not displace a main conversation.
+                    if len(prompt) >= self.SIDE_REQUEST_MIN:
+                        with self.slot_cv:
+                            self.solo_prompt = list(prompt)
+                            self.solo_used = time.time()
                     if getattr(self, "inkling_engine", False) and self.batch:
                         if (self.batch == 1 and not self._side_note_said and len(self.slot_held[0]) >= self.SIDE_REQUEST_MIN
                                 and len(prompt) < self.SIDE_REQUEST_MIN and self._slot_prefix(0, prompt, {}) < self.INKLING_ROUTE_MIN):
@@ -2478,6 +2509,13 @@ class StrataEngine:
                     if started is not None:
                         started()
                     self.slot_held[slot] = []               # the admission overwrites what the slot held
+                    # The admission may also replace the main session's conversation.  Keep the solo record only
+                    # when this prompt continues it: the engine then copies that state into the slot and leaves
+                    # it in the main session.  Another chat overwrites it, so the record must go.
+                    with self.slot_cv:
+                        if self.solo_prompt and not (len(prompt) > len(self.solo_prompt) and
+                                                     prompt[:len(self.solo_prompt)] == self.solo_prompt):
+                            self.solo_prompt = []
                     if not (" ckpt=0" in keys0 and self.inkling_keep_chats() and prompt[:len(self.slot_prompt[slot])] == self.slot_prompt[slot]):
                         self.slot_prompt[slot] = list(prompt)   # (Inkling: valid once the BDONE sets slot_held again; a ckpt=0 pass keeps the first pass's, #7226)
                     adm_from = len(out)                     # (the admission's own token comes after these)
