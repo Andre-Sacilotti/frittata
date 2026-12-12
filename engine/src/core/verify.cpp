@@ -4589,7 +4589,17 @@ bool Verifier::window_logprobs(const int32_t* targets, int T, int64_t pos0, int3
     return true;
 }
 
-namespace { bool g_commit_async = false; }
+namespace {
+bool g_commit_async = false;
+// qwen4-solo STRATA_SPLIT_COMMIT_ASYNC=1: on a layer split the commit no longer waits on any stage (generate.cpp sets the async mode
+// on two GPUs too): each stage's next window follows its commit on the same stream, the drafter reads only the window's rows
+// (gathered on the stages' tap streams) and its own K/V, and wait_commit walks every stage.  The first stage's commit then runs
+// on its GPU while the last stage's GPU drafts.
+bool split_commit_async() {
+    static const bool v = [] { const char* e = std::getenv("STRATA_SPLIT_COMMIT_ASYNC"); return e != nullptr && e[0] == '1'; }();
+    return v;
+}
+}
 void Verifier::set_commit_async(bool on) { g_commit_async = on && std::getenv("STRATA_COMMIT_SYNC") == nullptr; }
 
 bool Verifier::commit(int n_keep, std::string& err) {
@@ -4633,7 +4643,7 @@ bool Verifier::commit(int n_keep, std::string& err) {
         // set_commit_async: no wait here - the next window runs on the same stream after it, and the drafter (its own
         // stream) reads only this window's final rows and its own K/V. h_commit_ is next written after the next window's
         // results are read, i.e. after this graph has run.  Everything else waits on commit_done_ (wait_commit).
-        if (!g_commit_async || next_ != nullptr) {
+        if (!g_commit_async || (next_ != nullptr && !split_commit_async())) {
             const cudaError_t se = cudaStreamSynchronize(cs_);
             if (se != cudaSuccess) { err = std::string("verify: commit: ") + cudaGetErrorString(se); return false; }
         } else {

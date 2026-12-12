@@ -6639,7 +6639,10 @@ int main(int argc, char** argv) {
             }
         }
     }
-    strata::core::Verifier::set_commit_async(!multi_gpu);   // see Verifier::set_commit_async
+    {   // see Verifier::set_commit_async; qwen4-solo STRATA_SPLIT_COMMIT_ASYNC=1: on a layer split too (verify.cpp split_commit_async)
+        const char* sca = std::getenv("STRATA_SPLIT_COMMIT_ASYNC");
+        strata::core::Verifier::set_commit_async(!multi_gpu || (sca != nullptr && sca[0] == '1'));
+    }
     // --draft-fallback none: the MTP layer is not loaded and every "is there an MTP" test below sees --mtp as absent; DFlash2 drafts alone.  The draft
     // vocabulary file is taken from the --mtp directory first.  Anything DFlash2 cannot do here is an error at start (below), never a silent MTP.
     bool df2_solo = false;

@@ -15,6 +15,7 @@
 #include "strata/kernels/fuse_decode.hpp"
 #include "strata/kernels/rope.hpp"
 #include "strata/kernels/router_top10.hpp"
+#include "strata/kernels/router_fused.hpp"
 #include "strata/kernels/s2_gemv_q8.hpp"
 #include "strata/kernels/s_gemv.hpp"
 #include "strata/kernels/shared_expert.hpp"
@@ -456,6 +457,12 @@ bool moe_route_window(const WeightTable& tables, const ModelGeometry& g, int64_t
     const LayerView v(tables, layer);
     const WeightRef* w_router = v.get("ffn_gate_inp.weight");
     if (w_router == nullptr) { err = v.name("ffn_gate_inp.weight") + " is missing"; return false; }
+    // qwen4-solo STRATA_ROUTER_FUSED=1: the projection and the top k in one launch (kernels/router_fused.hpp); the same
+    // experts, the weights within FP32 rounding of router_top10's
+    static const bool fused = [] { const char* e = std::getenv("STRATA_ROUTER_FUSED"); return e != nullptr && e[0] == '1'; }();
+    if (fused && router_fused_window(x, (const uint16_t*) w_router->data, logits, (int) g.n_embd, (int) g.n_expert, n, (int) k, ids,
+                                     weights, (int) layer, stream))
+        return true;
     if (std::getenv("STRATA_ROUTE_PROJ_PER_TOKEN"))
         for (int t = 0; t < n; ++t)
             bf16_gemv_fp32_mmvf(x + t * g.n_embd, (const uint16_t*) w_router->data, logits + t * g.n_expert, g.n_embd,
