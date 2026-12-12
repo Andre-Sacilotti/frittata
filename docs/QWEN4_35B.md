@@ -450,7 +450,7 @@ are not bitwise the same across window sizes).
 1.7 ms drafter; routed experts (`native_gu_fused` + `native_down_lds`) 4.5 ms, Q5_K projections on tc8 2.5 ms,
 the HC reads 2.4 ms, the head 1.3 ms.  The two cards still take turns on every window (layer split, no P2P).
 
-**Run it:** the env of `bench-perf/df2`-style test configs above plus `STRATA_ROUTER_FUSED=1 STRATA_HC_TC8DOWN=4
-STRATA_SPLIT_COMMIT_ASYNC=1 STRATA_DF2_TC8=1`, `--draft dflash2 --draft-tap block-input --draft-fallback none
---spec 8 --draft-conf 0.5`, parallel 1.  Not measured: more than one slot (per-slot drafts on a layer split need
+**Run it:** `bench-perf/df2/solo-s8c50.json` (a `server.py --config` profile: the full env, `--spec 8 --draft-conf
+0.5`, DFlash2 pack, parallel 1).  KL: `force_check.py` with `STRATA_LOGPOS_TOPK=64`, then `bench-perf/df2/kl_cmp.py
+A=a.tsv B=b.tsv`.  Not measured: more than one slot (per-slot drafts on a layer split need
 serial windows, section 14).
