@@ -195,6 +195,97 @@ __global__ void __launch_bounds__(KW * 32) tc8_q80_kernel(const uint8_t* __restr
     tc8_store<KW>(acc, y, n_out, T, r_base, g, tig);
 }
 
+__device__ __forceinline__ void tc8_mma16(int (&d)[4], uint32_t a0, uint32_t a1, uint32_t b0) {
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
+    asm volatile("mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%0,%1,%2,%3}, {%4,%5}, {%6}, {%7,%7,%7,%7};\n"
+                 : "=r"(d[0]), "=r"(d[1]), "=r"(d[2]), "=r"(d[3]) : "r"(a0), "r"(a1), "r"(b0), "r"(0));
+#else
+    d[0] = d[1] = d[2] = d[3] = 0;
+#endif
+}
+// 4 bytes at a 4-aligned address, or (MIS) at 2 mod 4 from the two aligned words around it
+template <bool MIS>
+__device__ __forceinline__ uint32_t tc8_ld32m(const uint8_t* p) {
+    if constexpr (MIS) {
+        const uint32_t lo = __ldg(reinterpret_cast<const uint32_t*>(p - 2)), hi = __ldg(reinterpret_cast<const uint32_t*>(p + 2));
+        return __funnelshift_r(lo, hi, 16);
+    } else {
+        return __ldg(reinterpret_cast<const uint32_t*>(p));
+    }
+}
+// Q6_K: 210-byte superblocks (ql[128], qh[64], int8 scales[16], d); a scale per 16 values, so two m16n8k16 per 32-value
+// activation block.  Lane tig takes values 16h + 4tig .. +3 of each half h.  Odd superblocks start at 2 mod 4 (MIS).
+template <bool MIS>
+__device__ __forceinline__ void tc8_q6k_sb(const uint8_t* p0, const uint8_t* p1, const Tc8Q81* xg, const Tc8Q81* xa,
+                                           const Tc8Q81* xb, int kb0, int tig, float (&acc)[4]) {
+    uint32_t L0[2][4], L1[2][4], H0[2][2], H1[2][2];
+#pragma unroll
+    for (int n = 0; n < 2; ++n) {
+#pragma unroll
+        for (int m = 0; m < 4; ++m) {
+            L0[n][m] = tc8_ld32m<MIS>(p0 + 64 * n + 16 * m + 4 * tig);
+            L1[n][m] = tc8_ld32m<MIS>(p1 + 64 * n + 16 * m + 4 * tig);
+        }
+#pragma unroll
+        for (int m = 0; m < 2; ++m) {
+            H0[n][m] = tc8_ld32m<MIS>(p0 + 128 + 32 * n + 16 * m + 4 * tig);
+            H1[n][m] = tc8_ld32m<MIS>(p1 + 128 + 32 * n + 16 * m + 4 * tig);
+        }
+    }
+    uint32_t S0[4], S1[4];
+#pragma unroll
+    for (int i = 0; i < 4; ++i) { S0[i] = tc8_ld32m<MIS>(p0 + 192 + 4 * i); S1[i] = tc8_ld32m<MIS>(p1 + 192 + 4 * i); }
+    const float d0 = __half2float(__ushort_as_half(__ldg(reinterpret_cast<const unsigned short*>(p0 + 208))));
+    const float d1 = __half2float(__ushort_as_half(__ldg(reinterpret_cast<const unsigned short*>(p1 + 208))));
+    const int8_t* sc0 = reinterpret_cast<const int8_t*>(S0);
+    const int8_t* sc1 = reinterpret_cast<const int8_t*>(S1);
+#pragma unroll
+    for (int n = 0; n < 2; ++n) {
+#pragma unroll
+        for (int j = 0; j < 4; ++j) {   // ggml's q1..q4 of the half: values 32j..32j+31 of it
+            const int kb = kb0 + 4 * n + j;
+            const float da = __low2float(xa[kb].ds), db = __low2float(xb[kb].ds);
+            const int* xq = reinterpret_cast<const int*>(xg[kb].qs);
+#pragma unroll
+            for (int h = 0; h < 2; ++h) {
+                const int lm = (j & 1) * 2 + h;   // q1/q3 read ql[l] (word h), q2/q4 ql[l + 32] (word 2 + h)
+                const int sh = (j >> 1) * 4;      // q3/q4: the high nibble
+                const uint32_t lo0 = (L0[n][lm] >> sh) & 0x0F0F0F0Fu, lo1 = (L1[n][lm] >> sh) & 0x0F0F0F0Fu;
+                const uint32_t hi0 = ((H0[n][h] >> (2 * j)) & 0x03030303u) << 4, hi1 = ((H1[n][h] >> (2 * j)) & 0x03030303u) << 4;
+                int d[4];
+                tc8_mma16(d, __vsubss4(lo0 | hi0, 0x20202020u), __vsubss4(lo1 | hi1, 0x20202020u), (uint32_t) __ldg(xq + 4 * h + tig));
+                const int si = 8 * n + 2 * j + h;
+                const float s0 = d0 * (float) sc0[si], s1 = d1 * (float) sc1[si];
+                acc[0] += s0 * da * (float) d[0];
+                acc[1] += s0 * db * (float) d[1];
+                acc[2] += s1 * da * (float) d[2];
+                acc[3] += s1 * db * (float) d[3];
+            }
+        }
+    }
+}
+template <int KW>
+__global__ void __launch_bounds__(KW * 32) tc8_q6k_kernel(const uint8_t* __restrict__ W, const Tc8Q81* __restrict__ x,
+                                                          float* __restrict__ y, int n_in, int n_out, int T) {
+    const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31, g = lane >> 2, tig = lane & 3;
+    const int r_base = blockIdx.x * 16;
+    const int nsb = n_in >> 8, nb32 = n_in >> 5;
+    const size_t rb = (size_t) nsb * 210;
+    const uint8_t* w0 = W + (size_t) min(r_base + g, n_out - 1) * rb;
+    const uint8_t* w1 = W + (size_t) min(r_base + g + 8, n_out - 1) * rb;
+    const Tc8Q81* xg = x + (size_t) min(g, T - 1) * nb32;
+    const Tc8Q81* xa = x + (size_t) min(2 * tig, T - 1) * nb32;
+    const Tc8Q81* xb = x + (size_t) min(2 * tig + 1, T - 1) * nb32;
+    float acc[4] = {0.f, 0.f, 0.f, 0.f};
+    for (int sb = warp; sb < nsb; sb += KW) {
+        const uint8_t* p0 = w0 + (size_t) sb * 210;
+        const uint8_t* p1 = w1 + (size_t) sb * 210;
+        if ((((uintptr_t) p0) & 3) == 0) tc8_q6k_sb<false>(p0, p1, xg, xa, xb, sb * 8, tig, acc);
+        else tc8_q6k_sb<true>(p0, p1, xg, xa, xb, sb * 8, tig, acc);   // (rows are 2-aligned at least: p0, p1 alike)
+    }
+    tc8_store<KW>(acc, y, n_out, T, r_base, g, tig);
+}
+
 struct Tc8Rule { int type, n_out, min_t; };
 
 const std::vector<Tc8Rule>& tc8_rules() {
@@ -229,7 +320,7 @@ bool tc8_arch_ok() {
 }  // namespace
 
 bool tc8_wants(int ggml_type, int ncols, int n_out) {
-    if (ncols < 2 || ncols > 8 || (ggml_type != 13 && ggml_type != 8)) return false;
+    if (ncols < 2 || ncols > 8 || (ggml_type != 13 && ggml_type != 8 && ggml_type != 14)) return false;
     const auto& rules = tc8_rules();
     if (rules.empty() || !tc8_arch_ok()) return false;
     for (const Tc8Rule& r : rules)
@@ -248,6 +339,9 @@ bool tc8_mmvq(int ggml_type, const void* weights, const void* x_q8_1, float* y, 
         if (n_in % 256 != 0 || ((uintptr_t) w & 15) != 0 || ((uintptr_t) x & 3) != 0) return false;
         if (n_in >= 2048) tc8_q5k_kernel<8><<<grid, 256, 0, s>>>(w, x, y, n_in, n_out, ncols);
         else tc8_q5k_kernel<1><<<grid, 32, 0, s>>>(w, x, y, n_in, n_out, ncols);
+    } else if (ggml_type == 14) {   // KW 4: 1.27-1.32 ms on the 2048 x 248320 head at 1..8 columns (dp4a: 1.41 at 2, 2.85 at 8)
+        if (n_in % 256 != 0 || ((uintptr_t) w & 1) != 0 || ((uintptr_t) x & 3) != 0) return false;
+        tc8_q6k_kernel<4><<<grid, 128, 0, s>>>(w, x, y, n_in, n_out, ncols);
     } else {
         if (n_in % 64 != 0 || ((uintptr_t) w & 3) != 0 || ((uintptr_t) x & 3) != 0) return false;
         if (n_in >= 1024) tc8_q80_kernel<8, 4><<<grid, 256, 0, s>>>(w, x, y, n_in, n_out, ncols);

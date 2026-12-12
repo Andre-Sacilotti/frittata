@@ -1068,6 +1068,75 @@ __device__ __forceinline__ uint32_t df2_u4x4_to_s8x4(uint32_t q) {
 }
 #endif
 
+// qwen4-solo STRATA_DF2_TC8=1: the Q8 GEMM for 2..8 columns on mma.m16n8k32 (as tc8_mmvq.cu): a block owns 16 rows (two 8-row groups of the
+// tiling), its KW warps split the steps; lane tig takes values 8*tig..8*tig+7 of each 32-value block (8 contiguous bytes of a row, the same 8 of
+// the activation), so the weights go straight into the A fragments.  Not bitwise the dp4a kernels' (the same integer block dots, the float sums
+// in another order).
+template <int KW>
+__global__ void __launch_bounds__(KW * 32) gemm_tc8_kernel(Df2Segs segs, const int8_t* __restrict__ xq, const float* __restrict__ xd, int n_in,
+                                                           int ncols) {
+#if STRATA_DF2_TC_SM80
+    __shared__ float red[KW][16][8];
+    const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31, g = lane >> 2, tig = lane & 3;
+    const int row_t = blockIdx.x * 16;
+    const Df2Seg sg = df2_pick(segs, row_t);
+    const int row0 = row_t - sg.row0;
+    const int nb = n_in / 32, steps = nb / 16;
+    const int8_t* q0 = sg.q + (size_t) row0 * n_in + g * 512 + 8 * tig;         // group A, row g
+    const int8_t* q1 = sg.q + (size_t) (row0 + 8) * n_in + g * 512 + 8 * tig;   // group B, row g
+    const __half* d0p = sg.d + (size_t) row0 * nb + g * 16;
+    const __half* d1p = sg.d + (size_t) (row0 + 8) * nb + g * 16;
+    const int8_t* xg = xq + (size_t) min(g, ncols - 1) * n_in + 8 * tig;
+    const float* xda = xd + (size_t) min(2 * tig, ncols - 1) * nb;
+    const float* xdb = xd + (size_t) min(2 * tig + 1, ncols - 1) * nb;
+    float acc[4] = {0.f, 0.f, 0.f, 0.f};
+    for (int st = warp; st < steps; st += KW) {
+        uint4 sa[2], sb[2];
+        sa[0] = __ldg(reinterpret_cast<const uint4*>(d0p + (size_t) st * 128));
+        sa[1] = __ldg(reinterpret_cast<const uint4*>(d0p + (size_t) st * 128 + 8));
+        sb[0] = __ldg(reinterpret_cast<const uint4*>(d1p + (size_t) st * 128));
+        sb[1] = __ldg(reinterpret_cast<const uint4*>(d1p + (size_t) st * 128 + 8));
+        const __half* ha = reinterpret_cast<const __half*>(sa);
+        const __half* hb = reinterpret_cast<const __half*>(sb);
+#pragma unroll
+        for (int b0 = 0; b0 < 16; b0 += 4) {
+            uint2 wa[4], wb[4], xv[4];
+#pragma unroll
+            for (int u = 0; u < 4; ++u) {
+                const int b = b0 + u;
+                wa[u] = __ldg(reinterpret_cast<const uint2*>(q0 + (size_t) st * 4096 + b * 32));
+                wb[u] = __ldg(reinterpret_cast<const uint2*>(q1 + (size_t) st * 4096 + b * 32));
+                xv[u] = __ldg(reinterpret_cast<const uint2*>(xg + (size_t) st * 512 + b * 32));
+            }
+#pragma unroll
+            for (int u = 0; u < 4; ++u) {
+                const int b = b0 + u, kb = st * 16 + b;
+                int d[4];
+                asm volatile("mma.sync.aligned.m16n8k32.row.col.s32.s8.s8.s32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%10,%10,%10,%10};\n"
+                             : "=r"(d[0]), "=r"(d[1]), "=r"(d[2]), "=r"(d[3])
+                             : "r"(wa[u].x), "r"(wb[u].x), "r"(wa[u].y), "r"(wb[u].y), "r"(xv[u].x), "r"(xv[u].y), "r"(0));
+                const float dA = __half2float(ha[b]), dB = __half2float(hb[b]);
+                const float xa = __ldg(xda + kb), xb = __ldg(xdb + kb);
+                acc[0] += dA * xa * (float) d[0];
+                acc[1] += dA * xb * (float) d[1];
+                acc[2] += dB * xa * (float) d[2];
+                acc[3] += dB * xb * (float) d[3];
+            }
+        }
+    }
+    red[warp][g][2 * tig] = acc[0]; red[warp][g][2 * tig + 1] = acc[1];
+    red[warp][g + 8][2 * tig] = acc[2]; red[warp][g + 8][2 * tig + 1] = acc[3];
+    __syncthreads();
+    for (int i = threadIdx.x; i < 128; i += KW * 32) {
+        const int r = i >> 3, c = i & 7;
+        float v = 0.f;
+#pragma unroll
+        for (int w = 0; w < KW; ++w) v += red[w][r][c];
+        if (c < ncols) sg.y[(size_t) c * sg.n_out + row0 + r] = v;
+    }
+#endif
+}
+
 template <bool Q4>
 __global__ void __launch_bounds__(128) gemm_tc_kernel(Df2Segs segs, const int8_t* __restrict__ xq,
                                                       const float* __restrict__ xd, int n_in, int ncols) {
@@ -1847,6 +1916,22 @@ void df2_gemm(const Df2Mat* mats, int n, const void* xq, const float* xd, int n_
         }
         return major >= 8;
     }();
+    static const bool tc8_on = [] {
+        const char* e = std::getenv("STRATA_DF2_TC8");
+        if (e == nullptr || e[0] != '1') return false;
+        int dev = 0, major = 0;
+        if (cudaGetDevice(&dev) != cudaSuccess ||
+            cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, dev) != cudaSuccess) {
+            (void) cudaGetLastError();
+            return false;
+        }
+        return major >= 8;
+    }();
+    if (tc8_on && !mats[0].q4 && g_gemm_variant == 0 && ncols >= 2 && (rows & 15) == 0) {   // qwen4-solo
+        gemm_tc8_kernel<4><<<rows / 16, 128, 0, st>>>(segs, xqp, xd, n_in, ncols);
+        check("gemm8_tc8");
+        return;
+    }
     if (tc_gemm_ok && g_gemm_variant == 0 && ncols >= 2 && rows >= 1024 && (rows & 15) == 0) {
         if (mats[0].q4) {
             gemm_tc_kernel<true><<<rows / 16, 128, 0, st>>>(segs, xqp, xd, n_in, ncols);

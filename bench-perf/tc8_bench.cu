@@ -188,20 +188,103 @@ __global__ void __launch_bounds__(KW * 32) tc8_q80_kernel(const uint8_t* __restr
     tc8_store<KW>(acc, y, n_out, T, r_base, g, tig);
 }
 
+__device__ __forceinline__ void mma16816(int (&d)[4], uint32_t a0, uint32_t a1, uint32_t b0) {
+    asm volatile("mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%0,%1,%2,%3}, {%4,%5}, {%6}, {%7,%7,%7,%7};\n"
+                 : "=r"(d[0]), "=r"(d[1]), "=r"(d[2]), "=r"(d[3]) : "r"(a0), "r"(a1), "r"(b0), "r"(0));
+}
+// 4 bytes at a 2- or 4-aligned address (MIS: the superblock starts at 2 mod 4)
+template <bool MIS>
+__device__ __forceinline__ uint32_t ld32m(const uint8_t* p) {
+    if constexpr (MIS) {
+        const uint32_t lo = __ldg(reinterpret_cast<const uint32_t*>(p - 2)), hi = __ldg(reinterpret_cast<const uint32_t*>(p + 2));
+        return __funnelshift_r(lo, hi, 16);
+    } else {
+        return __ldg(reinterpret_cast<const uint32_t*>(p));
+    }
+}
+// Q6_K: 210-byte superblocks (ql[128], qh[64], int8 scales[16], d); scales per 16 values, so two m16n8k16 per 32-value
+// activation block.  Lane tig takes values 16h + 4tig .. +3 of each half h.  Odd superblocks start at 2 mod 4.
+template <bool MIS>
+__device__ __forceinline__ void q6k_sb(const uint8_t* p0, const uint8_t* p1, const Q81* xg, const Q81* xa, const Q81* xb,
+                                       int kb0, int tig, float (&acc)[4]) {
+    uint32_t L0[2][4], L1[2][4], H0[2][2], H1[2][2];
+#pragma unroll
+    for (int n = 0; n < 2; ++n) {
+#pragma unroll
+        for (int m = 0; m < 4; ++m) { L0[n][m] = ld32m<MIS>(p0 + 64 * n + 16 * m + 4 * tig); L1[n][m] = ld32m<MIS>(p1 + 64 * n + 16 * m + 4 * tig); }
+#pragma unroll
+        for (int m = 0; m < 2; ++m) { H0[n][m] = ld32m<MIS>(p0 + 128 + 32 * n + 16 * m + 4 * tig); H1[n][m] = ld32m<MIS>(p1 + 128 + 32 * n + 16 * m + 4 * tig); }
+    }
+    uint32_t S0[4], S1[4];
+#pragma unroll
+    for (int i = 0; i < 4; ++i) { S0[i] = ld32m<MIS>(p0 + 192 + 4 * i); S1[i] = ld32m<MIS>(p1 + 192 + 4 * i); }
+    const float d0 = __half2float(__ushort_as_half(__ldg(reinterpret_cast<const unsigned short*>(p0 + 208))));
+    const float d1 = __half2float(__ushort_as_half(__ldg(reinterpret_cast<const unsigned short*>(p1 + 208))));
+    const int8_t* sc0 = reinterpret_cast<const int8_t*>(S0);
+    const int8_t* sc1 = reinterpret_cast<const int8_t*>(S1);
+#pragma unroll
+    for (int n = 0; n < 2; ++n) {
+#pragma unroll
+        for (int j = 0; j < 4; ++j) {
+            const int kb = kb0 + 4 * n + j;
+            const float da = __low2float(xa[kb].ds), db = __low2float(xb[kb].ds);
+            const int* xq = reinterpret_cast<const int*>(xg[kb].qs);
+#pragma unroll
+            for (int h = 0; h < 2; ++h) {
+                const int lm = (j & 1) * 2 + h;          // ql word: q1/q3 read ql[l] (m = h), q2/q4 ql[l + 32] (m = 2 + h)
+                const int sh = (j >> 1) * 4;             // q3/q4 the high nibble
+                const uint32_t lo0 = (L0[n][lm] >> sh) & 0x0F0F0F0Fu, lo1 = (L1[n][lm] >> sh) & 0x0F0F0F0Fu;
+                const uint32_t hi0 = ((H0[n][h] >> (2 * j)) & 0x03030303u) << 4, hi1 = ((H1[n][h] >> (2 * j)) & 0x03030303u) << 4;
+                const uint32_t a0 = __vsubss4(lo0 | hi0, 0x20202020u), a1 = __vsubss4(lo1 | hi1, 0x20202020u);
+                int d[4];
+                mma16816(d, a0, a1, (uint32_t) __ldg(xq + 4 * h + tig));
+                const int si = 8 * n + 2 * j + h;
+                const float s0 = d0 * (float) sc0[si], s1 = d1 * (float) sc1[si];
+                acc[0] += s0 * da * (float) d[0];
+                acc[1] += s0 * db * (float) d[1];
+                acc[2] += s1 * da * (float) d[2];
+                acc[3] += s1 * db * (float) d[3];
+            }
+        }
+    }
+}
+template <int KW>
+__global__ void __launch_bounds__(KW * 32) tc8_q6k_kernel(const uint8_t* __restrict__ W, const Q81* __restrict__ x,
+                                                          float* __restrict__ y, int n_in, int n_out, int T) {
+    const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31, g = lane >> 2, tig = lane & 3;
+    const int r_base = blockIdx.x * 16;
+    const int nsb = n_in >> 8, nb32 = n_in >> 5;
+    const size_t rb = (size_t) nsb * 210;
+    const uint8_t* w0 = W + (size_t) min(r_base + g, n_out - 1) * rb;
+    const uint8_t* w1 = W + (size_t) min(r_base + g + 8, n_out - 1) * rb;
+    const Q81* xg = x + (size_t) min(g, T - 1) * nb32;
+    const Q81* xa = x + (size_t) min(2 * tig, T - 1) * nb32;
+    const Q81* xb = x + (size_t) min(2 * tig + 1, T - 1) * nb32;
+    float acc[4] = {0.f, 0.f, 0.f, 0.f};
+    for (int sb = warp; sb < nsb; sb += KW) {
+        const uint8_t* p0 = w0 + (size_t) sb * 210;
+        const uint8_t* p1 = w1 + (size_t) sb * 210;
+        if ((((uintptr_t) p0) & 3) == 0) q6k_sb<false>(p0, p1, xg, xa, xb, sb * 8, tig, acc);
+        else q6k_sb<true>(p0, p1, xg, xa, xb, sb * 8, tig, acc);
+    }
+    tc8_store<KW>(acc, y, n_out, T, r_base, g, tig);
+}
+
 int main(int argc, char** argv) {
     if (argc < 5) { std::printf("usage: tc8_bench q5k|q8_0 n_in n_out T [L] [reps] [KW] [U]\n"); return 1; }
     const std::string ty = argv[1];
     const int NI = std::atoi(argv[2]), NO = std::atoi(argv[3]), T = std::atoi(argv[4]);
     const int L = argc > 5 ? std::atoi(argv[5]) : 40, reps = argc > 6 ? std::atoi(argv[6]) : 30;
     const int KW = argc > 7 ? std::atoi(argv[7]) : 4, U = argc > 8 ? std::atoi(argv[8]) : 4;
-    const bool q5 = ty == "q5k";
-    const size_t bb = q5 ? 176 : 34, be = q5 ? 256 : 32, W = (size_t) NI / be * bb * NO;
+    const bool q5 = ty == "q5k", q6 = ty == "q6k";
+    const size_t bb = q6 ? 210 : q5 ? 176 : 34, be = (q5 || q6) ? 256 : 32, W = (size_t) NI / be * bb * NO;
     std::vector<uint8_t> h(W);
     uint64_t s = 0x9e3779b97f4a7c15ull;
     auto rnd = [&] { s ^= s << 13; s ^= s >> 7; s ^= s << 17; return s; };
     for (size_t i = 0; i + 8 <= h.size(); i += 8) { const uint64_t r = rnd(); std::memcpy(&h[i], &r, 8); }
     for (size_t b = 0; b < W / bb; ++b) {
         const __half d = __float2half(0.0005f + 0.001f * (float) (rnd() % 1000) / 1000.f);
+        if (q6) { std::memcpy(&h[b * bb + 208], &d, 2); continue; }
         std::memcpy(&h[b * bb], &d, 2);
         if (q5) std::memcpy(&h[b * bb + 2], &d, 2);
     }
@@ -219,11 +302,18 @@ int main(int argc, char** argv) {
     K::native_mmvq_set_multi_exact(true);
     K::native_mmvq_set_b6_rows(1);
     K::native_quantize_q8_1(dx, xq, NI, T, st);
-    if (q5) K::native_q5_k_mmvq(dw, xq, dr, NI, NO, T, st); else K::native_q8_0_mmvq(dw, xq, dr, NI, NO, T, st);
+    if (q6) K::native_q6_k_mmvq(dw, xq, dr, NI, NO, T, st); else if (q5) K::native_q5_k_mmvq(dw, xq, dr, NI, NO, T, st); else K::native_q8_0_mmvq(dw, xq, dr, NI, NO, T, st);
     const unsigned grid = (unsigned) ((NO + 15) / 16);
     auto call = [&](const uint8_t* w) {
         const Q81* xx = static_cast<const Q81*>(xq);
-        if (q5) {
+        if (q6) {
+            switch (KW) {
+                case 1: tc8_q6k_kernel<1><<<grid, 32, 0, st>>>(w, xx, dy, NI, NO, T); break;
+                case 2: tc8_q6k_kernel<2><<<grid, 64, 0, st>>>(w, xx, dy, NI, NO, T); break;
+                case 4: tc8_q6k_kernel<4><<<grid, 128, 0, st>>>(w, xx, dy, NI, NO, T); break;
+                default: tc8_q6k_kernel<8><<<grid, 256, 0, st>>>(w, xx, dy, NI, NO, T); break;
+            }
+        } else if (q5) {
             switch (KW) {
                 case 1: tc8_q5k_kernel<1><<<grid, 32, 0, st>>>(w, xx, dy, NI, NO, T); break;
                 case 2: tc8_q5k_kernel<2><<<grid, 64, 0, st>>>(w, xx, dy, NI, NO, T); break;
