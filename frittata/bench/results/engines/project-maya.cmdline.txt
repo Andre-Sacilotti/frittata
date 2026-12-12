@@ -1,0 +1,4 @@
+<project-maya>/.venv/bin/python <project-maya>/maya.py --config <project-maya>/maya-qwen4-ud-q2_k_xl.json --port 18400 
+<project-maya>/.venv/bin/python <project-maya>/serve/server.py --engine maya --config <project-maya>/maya-qwen4-ud-q2_k_xl.json --port 18400 --open --parent-pipe 
+<project-maya>/build/maya-qwen4moe --serve --serve --model <models>/Qwen4-35B-A3B/UD-Q2_K_XL/Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf --max-context 262144 --kv q8 --backend cuda --gpus 0,1 --drafting auto --mtp <models>/Qwen4-35B-A3B/MTP/mtp-Qwen4-35B-A3B-20261207-Q8_0.gguf --mmproj <models>/Qwen4-35B-A3B/mmproj-F16.gguf --cal-file <models>/Qwen4-35B-A3B/maya-qwen4moe/qwen4moe-calibration-ud-q2_k_xl.txt --ablate <project-maya-data>/models/refusal-directions/Qwen4-35B-A3B-refusal-direction.gguf --ablate-default off --layer-split auto 
+<project-maya>/.venv/bin/python -I -u <project-maya>/serve/telemetry.py --nvml-child 

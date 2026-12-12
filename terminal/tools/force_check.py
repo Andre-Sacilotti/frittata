@@ -193,14 +193,14 @@ def cmd_score(a):
         with open(follow, "w") as ff:
             for it in items:
                 ff.write(",".join(map(str, it["cont"])) + chr(10))
-        env.update({"STRATA_FOLLOW": follow, "STRATA_FOLLOW_LOGPOS": str(out), "STRATA_LOGPOS_TOPK": "2"})
+        env.update({"STRATA_FOLLOW": follow, "STRATA_FOLLOW_LOGPOS": str(out), "STRATA_LOGPOS_TOPK": os.environ.get("FC_TOPK", "2")})
         args = list(cfg["args"])
         if "--prompt-cache" in args:
             i = args.index("--prompt-cache")
             del args[i:i + 2]
         args += ["--prompt-cache", "0"] + extra
     else:
-        env.update({"STRATA_LOGPOS": str(out), "STRATA_LOGPOS_TOPK": "2", "STRATA_ROUTE_TAIL_SKIP": env.get("STRATA_ROUTE_TAIL_SKIP", "0")})
+        env.update({"STRATA_LOGPOS": str(out), "STRATA_LOGPOS_TOPK": os.environ.get("FC_TOPK", "2"), "STRATA_ROUTE_TAIL_SKIP": env.get("STRATA_ROUTE_TAIL_SKIP", "0")})
         args = scorer_args(cfg, total, extra)
     if mem_available_gb() < a.min_free_gb:
         raise SystemExit("only %.0f GB available (< %d): not starting an engine" % (mem_available_gb(), a.min_free_gb))

@@ -1,0 +1,68 @@
+{
+ "exe": "<project-maya>/build/maya-qwen4moe",
+ "backend": "cuda",
+ "gpu": [
+  0,
+  1
+ ],
+ "args": [
+  "--serve",
+  "--model",
+  "<models>/Qwen4-35B-A3B/UD-Q2_K_XL/Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf",
+  "--max-context",
+  "262144",
+  "--kv",
+  "q8",
+  "--backend",
+  "cuda",
+  "--gpus",
+  "0,1",
+  "--drafting",
+  "auto",
+  "--mtp",
+  "<models>/Qwen4-35B-A3B/MTP/mtp-Qwen4-35B-A3B-20261207-Q8_0.gguf",
+  "--mmproj",
+  "<models>/Qwen4-35B-A3B/mmproj-F16.gguf",
+  "--cal-file",
+  "<models>/Qwen4-35B-A3B/maya-qwen4moe/qwen4moe-calibration-ud-q2_k_xl.txt",
+  "--ablate",
+  "<project-maya-data>/models/refusal-directions/Qwen4-35B-A3B-refusal-direction.gguf",
+  "--ablate-default",
+  "off"
+ ],
+ "cwd": "<project-maya>",
+ "tokenizer": "<models>/Qwen4-35B-A3B/maya-qwen4moe/tokenizer",
+ "chat_template": "<models>/Qwen4-35B-A3B/maya-qwen4moe/tokenizer/chat_template.jinja",
+ "model_name": "qwen4-35b-a3b",
+ "port": 18400,
+ "sampling": {
+  "temperature": 1.0,
+  "top_p": 0.95,
+  "top_k": 20
+ },
+ "reasoning_effort": "high",
+ "lib_dirs": [
+  "/usr/local/cuda-12.2/lib64",
+  "/usr/local/cuda-12.2/targets/x86_64-linux/lib"
+ ],
+ "log": "<project-maya>/maya-qwen4-ud-q2_k_xl.log",
+ "installer": {
+  "family": "qwen4moe",
+  "quant": "UD-Q2_K_XL",
+  "qwen4moe_quant": "ud-q2_k_xl",
+  "drafting": "auto",
+  "engram": null,
+  "mtp": "q8",
+  "vision": "F16",
+  "models_dir": "<project-maya-data>/models",
+  "model_dir": "<models>/Qwen4-35B-A3B",
+  "cal_file": "<models>/Qwen4-35B-A3B/maya-qwen4moe/qwen4moe-calibration-ud-q2_k_xl.txt",
+  "written": "2026-12-12 04:06",
+  "ablate": "loaded"
+ },
+ "ablate": {
+  "file": "<project-maya-data>/models/refusal-directions/Qwen4-35B-A3B-refusal-direction.gguf",
+  "model": "Qwen4-35B-A3B",
+  "fitted_on": "UD-Q4_K_XL"
+ }
+}
