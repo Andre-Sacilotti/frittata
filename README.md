@@ -12,11 +12,11 @@ and tuned for one setup only:
 Everything that is not on that path is Strata as it was on 2026-12-04. Strata's own README is kept as
 [README.strata.md](README.strata.md).
 
-On this machine FRITTATA decodes **147 tok/s on average across five kinds of text** (median of the runs: 150):
-about 156 on code, 206 on math and 103-113 on prose. That is **1.5× upstream Strata, 2.2× llama.cpp and 2.7×
-Project Maya** on the same model file and context. On long prompts it decodes 109-139 tok/s at 38K-127K tokens of
-context. Upstream Strata reads prompts faster: it has improved prefill since the fork, and FRITTATA did not touch
-prefill. The output stays as close to llama.cpp's as the other engines' do: KL 0.0059.
+On this machine FRITTATA decodes **151 tok/s on average across five kinds of text** (median of the runs: 156):
+about 159-168 on code, 210 on math and 105-115 on prose. That is **1.6× upstream Strata, 2.3× llama.cpp and 2.8×
+Project Maya** on the same model file and context. On long prompts it decodes 109-134 tok/s at 38K-127K tokens of
+context. It reads prompts at about 3,250 tok/s, with the prompt path of upstream Strata as of 2026-12-09. The output
+stays as close to llama.cpp's as the other engines' do: KL 0.0057.
 
 ## Results
 
@@ -32,8 +32,8 @@ Tokens per second while generating, one session, 1024 tokens out, thinking on. E
 
 | engine | code | refactor | explain | math | essay | all |
 |---|---:|---:|---:|---:|---:|---:|
-| **FRITTATA** | **155.7 / 155.7** | **155.8 / 154.3** | **113.4 / 114.4** | **205.8 / 202.3** | 103.0 / 102.8 | **146.8 / 150.0** |
-| Strata 04/12 + `qwen4-perf` (FRITTATA's base) | 120.3 / 120.2 | 122.0 / 120.5 | 108.3 / 108.2 | 127.4 / 127.3 | **104.5 / 104.3** | 116.5 / 119.3 |
+| **FRITTATA** | **159.0 / 156.0** | **168.1 / 170.8** | **114.8 / 115.7** | **209.7 / 214.4** | **104.9 / 104.7** | **151.3 / 155.5** |
+| Strata 04/12 + `qwen4-perf` (FRITTATA's base) | 120.3 / 120.2 | 122.0 / 120.5 | 108.3 / 108.2 | 127.4 / 127.3 | 104.5 / 104.3 | 116.5 / 119.3 |
 | Strata upstream, MTP (its default) | 96.9 / 96.5 | 99.5 / 100.8 | 86.8 / 86.8 | 105.5 / 105.2 | 84.8 / 84.7 | 94.7 / 95.6 |
 | Strata upstream, DFlash2 | 98.4 / 100.4 | 100.8 / 100.6 | 82.5 / 82.8 | 115.5 / 115.0 | 78.4 / 79.2 | 95.1 / 96.0 |
 | llama.cpp (Unsloth build), MTP | 70.9 / 71.0 | 70.4 / 69.9 | 59.9 / 60.3 | 77.0 / 76.8 | 56.6 / 57.0 | 67.0 / 69.1 |
@@ -56,7 +56,7 @@ Prefill (prompt tokens / time to first token), tok/s:
 
 | engine | code, 54K | docs, 38K | mixed, 127K |
 |---|---:|---:|---:|
-| FRITTATA | 2457 / 2434 | 2413 / 2437 | 2445 / 2482 |
+| FRITTATA | 3250 / 3254 | 3241 / 3249 | 3242 / 3242 |
 | Strata 04/12 + `qwen4-perf` | 2443 / 2451 | 2379 / 2373 | 2467 / 2460 |
 | Strata upstream, MTP | 3235 / 3244 | 3009 / 2977 | 3263 / 3287 |
 | Strata upstream, DFlash2 | **3430 / 3385** | **3291 / 3292** | **3329 / 3322** |
@@ -67,15 +67,17 @@ Decode after the long prompt, tok/s:
 
 | engine | code, 54K | docs, 38K | mixed, 127K |
 |---|---:|---:|---:|
-| **FRITTATA** | **125.6 / 120.9** | **138.5 / 141.2** | **109.0 / 110.4** |
+| **FRITTATA** | **119.5 / 122.3** | **134.1 / 129.6** | **108.9 / 109.8** |
 | Strata 04/12 + `qwen4-perf` | 106.0 / 105.1 | 116.7 / 118.1 | 101.0 / 103.3 |
 | Strata upstream, MTP | 88.1 / 88.2 | 93.9 / 94.2 | 82.8 / 88.1 |
 | Strata upstream, DFlash2 | 87.1 / 83.5 | 89.8 / 86.5 | 77.7 / 78.1 |
 | llama.cpp (Unsloth build) | 61.6 / 62.1 | 67.7 / 67.7 | 57.2 / 56.5 |
 | Project Maya | 55.7 / 55.7 | 58.3 / 57.6 | 53.0 / 53.1 |
 
-Upstream Strata's prefill is 25-40% faster than FRITTATA's: its prompt path improved after the fork, and FRITTATA
-left that path as it was on 2026-12-04.
+FRITTATA reads prompts with upstream Strata's prompt path as of 2026-12-09 (item 4 of
+[What was changed](#what-was-changed)), so its prefill falls between upstream's two runs. Upstream's DFlash2 run is
+still 2-5% faster, and the difference comes with placement: in a shorter probe, upstream's own binary with
+FRITTATA's placement (all experts resident, layers split 22 / 18) read these prompts at 3,056-3,219 tok/s.
 
 ### Quality: KL divergence
 
@@ -86,7 +88,7 @@ the engine and llama.cpp rank the same token first.
 
 | engine | KL, mean | KL, median of the 8 prompts | top-1 | KL by kind: code / explain / math / refactor |
 |---|---:|---:|---:|---|
-| **FRITTATA** | **0.0059** | 0.0042 | 98.0% | 0.0047 / 0.0129 / 0.0019 / 0.0040 |
+| **FRITTATA** | **0.0057** | 0.0042 | 98.1% | 0.0047 / 0.0122 / 0.0019 / 0.0040 |
 | Strata 04/12 + `qwen4-perf` | 0.0073 | 0.0042 | 97.6% | 0.0040 / 0.0183 / 0.0025 / 0.0042 |
 | Strata upstream, MTP | 0.0060 | 0.0042 | 98.1% | 0.0042 / 0.0139 / 0.0019 / 0.0042 |
 | Strata upstream, DFlash2 | 0.0063 | 0.0042 | 97.8% | 0.0047 / 0.0148 / 0.0017 / 0.0042 |
@@ -104,6 +106,17 @@ How to read it:
 - **Explanations score highest everywhere.** Long prose has more near-ties between candidate tokens.
 
 FRITTATA's one lossy change, the 8-bit hyper-connection read, does not move it outside that band.
+
+**Long prompts.** The prompts above are short, so the decode path reads nearly all of them. To check the prompt path,
+the same test ran on two long prompts, 15,734 tokens of code and 18,112 of docs, each followed by 256 forced tokens
+(`frittata/bench/kl/set-long.json`, 512 positions):
+
+| engine | KL, mean | top-1 | KL: code / docs |
+|---|---:|---:|---|
+| FRITTATA | 0.0059 | 98.4% | 0.0087 / 0.0030 |
+| FRITTATA with the 04/12 prompt path | 0.0058 | 98.8% | 0.0091 / 0.0026 |
+
+The two prompt paths leave the model in the same state, within noise.
 
 ## Hardware
 
@@ -128,9 +141,10 @@ FRITTATA's one lossy change, the 8-bit hyper-connection read, does not move it o
 
 ## What was changed
 
-FRITTATA is Strata plus three sets of changes, all in the CUDA engine and all for decode with one session. Each
-new kernel path sits behind an environment switch that is off by default. With the switches off, the binary is
-Strata's 04/12 Qwen4 engine with the fixes listed under "Smaller changes" below.
+FRITTATA is Strata plus four sets of changes. The first three are in the CUDA engine, all for decode with one
+session, and each new kernel path sits behind an environment switch that is off by default. The fourth brings in
+upstream Strata's newer prompt path. With the switches off, decode is Strata's 04/12 Qwen4 engine with the fixes
+listed under "Smaller changes" below, and prompts are read as upstream Strata read them on 2026-12-09.
 
 **1. Decode kernels for small windows (2026-12-06, `qwen4-perf`).** With speculative decoding, each round verifies a
 few tokens at once (a "window" of T = 2-4 tokens). The stock kernels were tuned for T = 1 or for large prompts, so
@@ -177,6 +191,35 @@ Cost of verifying a window of T tokens, in ms:
 Every change is bitwise identical to the stock kernels except the hyper-connection read, which feeds 8-bit
 activations into one projection. Its loss is smaller than the noise between window sizes; the KL table above shows
 the engine as a whole. Write-up: [docs/QWEN4_35B.md §15](docs/QWEN4_35B.md#15-one-fast-session-the-qwen4-solo-engine-2026-12-11-branch-qwen4-solo).
+
+**4. Upstream Strata's prompt path (2026-12-12).** Upstream kept improving prefill after the fork: 68 commits up
+to `7db5058` (2026-12-09). Among them are a fused MoE combine with the hyper-connection write, a tensor-core GDN
+scan, one launch to route all 256 experts and a prefill region sized per card. None of FRITTATA's decode changes
+touched the prompt-path sources, so `engine/src/prefill/` and `engine/include/strata/prefill/` were taken whole from
+upstream. Outside them, the new code needed three things:
+
+- nine headers, as upstream has them. The Q4S expert format, the looped adapter and the FP8 KV cache they describe
+  stay compiled out of this build;
+- `SessionState::flush_gdn_deferred_layer`, a no-op here: FRITTATA keeps no deferred GDN state to flush;
+- the entry points of upstream's AVX-512 int8 CPU expert path, which FRITTATA does not carry. They answer
+  "not supported" (`engine/src/kernels/cpu/frittata_i8_cpu_stubs.cpp`), so the prompt path never takes that branch.
+  All experts are in VRAM anyway.
+
+Same harness and runs as [Results](#results):
+
+| | 04/12 prompt path | 09/12 prompt path |
+|---|---:|---:|
+| prefill, 38K-127K tokens, tok/s (mean of 9 runs) | 2,438 | **3,244** |
+| decode, short prompts, tok/s (mean / median of 25 runs) | 146.8 / 150.0 | 151.3 / 155.5 |
+| decode after a long prompt, tok/s (mean of 9 runs) | 124.4 | 120.8 |
+| drafted tokens accepted after a long prompt | 70.4% | 68.5% |
+| KL against llama.cpp, short / long prompts | 0.0059 / 0.0058 | 0.0057 / 0.0059 |
+
+Decode runs the same kernels before and after. With `STRATA_DECODE_TIMING=1`, the time of a decode window (verify,
+draft and commit) of T tokens fits 12.03 + 1.74·T ms before and 12.07 + 1.72·T after on short prompts, and
+12.31 + 2.07·T against 12.40 + 2.04·T after a long prompt. The decode differences in the table follow the drafter's
+hit rate, which depends on the sampled text. Raw results: the `frittata-0412-prefill` files in
+`frittata/bench/results/`.
 
 **Smaller changes:**
 
@@ -274,7 +317,8 @@ Speed: `frittata/bench/bench.py`.
 
 Quality: `frittata/bench/kl/`.
 
-- **Tokens.** The same 2,048 forced tokens for every engine: 8 prompts × 256 continuation tokens (`set.json`).
+- **Tokens.** The same 2,048 forced tokens for every engine: 8 prompts × 256 continuation tokens (`set.json`). The
+  long-prompt check adds 2 prompts of 15,734 and 18,112 tokens × 256 (`set-long.json`, from `make_long_corpus.py`).
 - **Scoring.** Each engine read the prompt plus the forced continuation and wrote the log-probabilities of the next
   token at every position. Scorers:
   - FRITTATA and Strata: `force_check.py score` on their real decode path, with the drafter windows;
@@ -285,7 +329,8 @@ Quality: `frittata/bench/kl/`.
 
 ### The engines compared
 
-- **FRITTATA**: this repo at `main`, `frittata/make_config.py` profile.
+- **FRITTATA**: this repo at `main`, `frittata/make_config.py` profile. Before item 4 (the `frittata-0412-prefill`
+  result files): commit `e7dcf8a71`, same profile.
 - **Strata 04/12 + `qwen4-perf`**: FRITTATA's base, the same fork before the DFlash2 and one-session work.
   - Profile: its 2-slot production one (MTP rt-slim `--spec 2`, layer split 22).
   - Speed: measured one request at a time.

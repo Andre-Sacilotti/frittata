@@ -10,12 +10,16 @@ so the same harness measures FRITTATA, Strata, llama.cpp and Project Maya.
 | `bench.py` | decode and prefill speed of one session, timed on the client (see the README's "How it was measured") |
 | `summarize.py` | the markdown tables from `bench.py` result files |
 | `kl/set.json` | 8 chat prompts and 256 forced continuation tokens each (Qwen4 token ids, chat template applied) |
+| `kl/set-long.json` | the long-prompt check: 2 prompts of 15,734 and 18,112 tokens, 256 forced tokens each |
+| `kl/make_long_corpus.py` | builds `set-long.json`'s prompts from `prompts.json` (then `force_check.py gen`, see its docstring) |
 | `kl/score_llamacpp.py` | teacher-forced top log-probabilities from a llama.cpp server (`/completion`, `n_probs`) |
 | `kl/score_maya.py` | the same from Project Maya's Qwen4 engine (its `GEN ... logprobs=20` line protocol) |
 | `kl/kl_table.py` | KL(reference ‖ engine) over the reference's top-k tokens and top-1 agreement |
 | `results/*.jsonl` | the raw speed results behind the README's tables, one JSON line per request (both passes) |
 | `results/engines/` | each compared engine's exact command line and run config (local paths replaced by `<models>` etc.) |
 | `results/kl/` | each engine's top-20 log-probabilities on `kl/set.json` (gzip) |
+| `results/kl-long/` | the same on `kl/set-long.json`: llama.cpp, FRITTATA, and FRITTATA with the 04/12 prompt path |
+| `results/*0412-prefill*` | FRITTATA before it took upstream Strata's prompt path (README, "What was changed", item 4) |
 
 For FRITTATA and Strata the KL scores come from `terminal/tools/force_check.py score` (the engine's real decode path,
 with the drafter's windows and the forced tokens in place of the sampled ones):
@@ -53,5 +57,6 @@ python3 frittata/bench/summarize.py "NAME=results/NAME.jsonl"
 `bench.py` runs the 5 short prompts `--reps` times (1024 tokens out) and the 3 long prompts `--long-reps` times
 (256 tokens out), with the model card's thinking-mode sampling and a fixed seed per run. The README's tables have 5
 short and 3 long runs per engine, from two passes: `--reps 2`, then `--rep-start 2 --reps 3 --long-reps 2` (new
-seeds). `summarize.py` takes both files of an engine (`NAME=a.jsonl,b.jsonl`) and prints mean / median per cell.
+seeds). FRITTATA's current row is one pass, `--reps 5 --long-reps 3`
+(the same short-prompt seeds). `summarize.py` takes both files of an engine (`NAME=a.jsonl,b.jsonl`) and prints mean / median per cell.
 Runs at temperature 1 vary: the sampled text, and with it the drafter's hit rate, changes from run to run.

@@ -1,0 +1,1 @@
+{"engine": "frittata-0412-prefill", "top": 20, "items": [{"id": "long_code16k", "kind": "code", "first_line": 0, "end_line": 256, "prompt_len": 15734}, {"id": "long_doc16k", "kind": "docs", "first_line": 256, "end_line": 512, "prompt_len": 18112}]}
