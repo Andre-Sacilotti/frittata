@@ -23,8 +23,11 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+#include <array>
+#include <cstdio>
 #include "strata/kernels/native_mmvq.hpp"
 #include "strata/kernels/dense_i8_tc.hpp"
+#include "strata/kernels/tc8_mmvq.hpp"
 #include "strata/kernels/dp4a.hpp"
 #include "strata/kernels/q8_1_finite.hpp"
 #include "strata/kernels/iq_kernels.hpp"
@@ -1603,6 +1606,14 @@ __global__ void b6_warp_kernel(const typename F::Block* __restrict__ w, const Q8
         }
     }
 }
+static bool b6_warp_wide() {   // qwen4-solo STRATA_B6_WARP_WIDE=1: b6_warp_kernel at 5..8 columns too (DFlash2 windows)
+    static const bool v = [] { const char* e = std::getenv("STRATA_B6_WARP_WIDE"); return e != nullptr && e[0] == '1'; }();
+    return v;
+}
+static int b6_wide_rw() {   // qwen4-solo STRATA_B6_WIDE_RW: rows a warp at 5..8 columns, 1 or 2 (default 2; the sums are NCOLS x RW)
+    static const int v = [] { const char* e = std::getenv("STRATA_B6_WIDE_RW"); return e != nullptr && e[0] == '1' ? 1 : 2; }();
+    return v;
+}
 static int b6_warp_rows() {   // STRATA_B6_WARP: 0 off (default), 1 = one row a warp, 2 = two rows a warp
     static const int v = [] { const char* e = std::getenv("STRATA_B6_WARP"); const int x = e ? std::atoi(e) : 0; return x == 1 || x == 2 || x == 3 || x == 4 ? x : 0; }();
     return v;
@@ -1613,11 +1624,12 @@ void b6_warp_launch_rw(const typename F::Block* w, const Q81Block* x, float* y, 
     // 2048 rows) takes a row a warp in blocks of 4 warps, else it fills too few blocks for the card
     // (qwen4-perf: 3 = 2 rows a warp in blocks of 4 warps, 4 = 4 rows a warp, on the large matrices; the same sums)
     const int mode = b6_warp_rows();
-    const int rw = n_out >= 16384 ? (mode == 4 ? 4 : mode >= 2 ? 2 : 1) : 1;
+    int rw = n_out >= 16384 ? (mode == 4 ? 4 : mode >= 2 ? 2 : 1) : 1;
+    if (NCOLS > 4 && rw > b6_wide_rw()) rw = b6_wide_rw();   // qwen4-solo: 5..8 columns take 1 or 2 rows a warp
     const unsigned warps = unsigned((n_out + rw - 1) / rw);
     const int bw = n_out >= 16384 && mode != 3 ? 8 : 4;
     const unsigned blocks = (warps + bw - 1) / bw;
-    if (rw == 4) b6_warp_kernel<F, NCOLS, NIT, 4><<<blocks, 32 * bw, 0, s>>>(w, x, y, n_in, n_out);
+    if (rw == 4) { if constexpr (NCOLS <= 4) b6_warp_kernel<F, NCOLS, NIT, 4><<<blocks, 32 * bw, 0, s>>>(w, x, y, n_in, n_out); }
     else if (rw == 2) b6_warp_kernel<F, NCOLS, NIT, 2><<<blocks, 32 * bw, 0, s>>>(w, x, y, n_in, n_out);
     else b6_warp_kernel<F, NCOLS, NIT, 1><<<blocks, 32 * bw, 0, s>>>(w, x, y, n_in, n_out);
 }
@@ -1632,7 +1644,7 @@ bool b6_launch(const typename F::Block* w, const Q81Block* x, float* y, int n_in
         // b6_rows_mode() > 0 takes precedence over s26_tsum_on() on B6 formats so STRATA_TSUM=1 stays active on
         // HC Q8 (fused_gr.cu), BF16, and non-B6 MMVQ formats.
         if (b6_rows_mode() <= 0 || !g_multi_exact || n_in / F::DIV < 1) return false;
-        if (b6_warp_rows() > 0 && NCOLS <= 4) {   // qwen4-perf: bitwise the rows kernel below
+        if (b6_warp_rows() > 0 && (NCOLS <= 4 || b6_warp_wide())) {   // qwen4-perf: bitwise the rows kernel below (qwen4-solo: 5..8 with STRATA_B6_WARP_WIDE=1)
             const int bpr = n_in / F::DIV;
             const int nit = (bpr + F::BPI - 1) / F::BPI;
             if (nit == 1) { b6_warp_launch_rw<F, NCOLS, 1>(w, x, y, n_in, n_out, s); return true; }
@@ -2438,6 +2450,16 @@ int il_pf_table(int type, int ncols, int n_out);   // the sm_80 table below: pf 
 int il_pf_for(int type, int ncols, int n_out, int* rows) {
     *rows = 0;
     if (g_il_pf >= 0) return g_il_pf;
+    // qwen4-solo STRATA_MMVQ_IL_PF_WIDE="v5,v6,v7,v8": the variant at 5..8 columns, one per column count (e.g. "3,3,0,0":
+    // variant 3 at 5-6 columns, today's kernel at 7-8, where variant 3 at 2 rows a warp is 2.5x slower on an RTX 3060)
+    if (ncols > 4 && ncols <= 8) {
+        static const std::array<int, 4> wide = [] {
+            std::array<int, 4> v{-1, -1, -1, -1};
+            if (const char* e = std::getenv("STRATA_MMVQ_IL_PF_WIDE")) std::sscanf(e, "%d,%d,%d,%d", &v[0], &v[1], &v[2], &v[3]);
+            return v;
+        }();
+        if (wide[(size_t) ncols - 5] >= 0) return wide[(size_t) ncols - 5];
+    }
     const int env = il_pf_env();
     if (env != 1) return env;
     const int t = il_pf_table(type, ncols, n_out);
@@ -3754,6 +3776,7 @@ bool native_mmvq_pair(int ggml_type, const void* w1, const void* w2, const void*
                       int n_in, int n_out, int ncols, void* stream) {
     using F = SmallTraits<Q80Block, 8>;
     // only where both calls would run native_mmvq_multi_kernel<F, ncols, WARPS, 1> (exact layout, not packed)
+    if (tc8_wants(ggml_type, ncols, n_out)) return false;   // qwen4-solo: the two calls go to tc8 (native_mmvq)
     if (ggml_type != 8 || !g_multi_exact || ncols < 2 || ncols > 8 || n_out <= 0 || n_in <= 0 || n_in % 32 != 0 ||
         n_in / F::DIV < F::BPI || !w1 || !w2 || !x_q8_1 || !y1 || !y2 || !stream)
         return false;
@@ -3854,6 +3877,10 @@ static int dense_i8_tc_min_t() {
 
 void native_mmvq(int ggml_type, const void* weights, const void* x_q8_1, float* y,
                  int n_in, int n_out, int ncols, void* stream) {
+    // qwen4-solo: a 2..8-column window the STRATA_TC8 table names goes to the INT8 tensor-core GEMV (tc8_mmvq.cu)
+    // (not a Q8_0 matrix repacked in place: STRATA_Q8_INPLACE / STRATA_Q8_SM60's registry)
+    if ((ggml_type != 8 || q8_packed_registry().count(weights) == 0) &&
+        tc8_mmvq(ggml_type, weights, x_q8_1, y, n_in, n_out, ncols, stream)) return;
     // Clean-room MIT coalesced INT8 Tensor Core path (sm_80+: RTX 3090 & RTX 5090):
     // Evaluates T >= min_t (default 3; STRATA_DENSE_I8_TC=0 disables; STRATA_DENSE_I8_TC_MIN_T overrides)
     // up to T=16 in a single coalesced smem-staged weight pass using mma.m16n8k32/k16.
@@ -4170,7 +4197,7 @@ const std::vector<IlEnvRow>& il_env_rows() {
             if (end == std::string::npos) end = str.size();
             int t = 0, n = 0, r[5] = {0, 0, 0, 0, 0}, used = 0;
             if (std::sscanf(str.substr(pos, end - pos).c_str(), "%d:%d:%d,%d,%d,%d,%d%n", &t, &n, &r[0], &r[1], &r[2], &r[3],
-                            &r[4], &used) >= 7 && n >= 1 && n <= 4) {
+                            &r[4], &used) >= 7 && n >= 1 && n <= 8) {   // qwen4-solo: 5..8 too
                 IlEnvRow x{t, n, {}};
                 bool ok = true;
                 for (int i = 0; i < 5; ++i) { ok = ok && (r[i] == 0 || r[i] == 1 || r[i] == 2 || r[i] == 4); x.r[i] = (uint8_t) r[i]; }
@@ -4195,6 +4222,8 @@ int native_mmvq_il_rows_for(int cc, int type, int ncols, int n_out) {
     if (ncols > 4) {   // 147-verify: 5..8 columns, only where a card measured its table
         static const bool wide = il_env_on("STRATA_MMVQ_IL_WIDE");
         if (!wide) return 0;
+        for (const IlEnvRow& e : il_env_rows())   // qwen4-solo: STRATA_MMVQ_IL_ROWS names 5..8 column rows (sm_86 has no table)
+            if (e.type == type && e.ncols == ncols) return e.r[cls];
         if (type == 11 && !il_q3k_on()) return 0;
         for (const Il58Arch& a : kIl58Arch)
             if (a.cc == cc)
@@ -4297,6 +4326,7 @@ bool il_arch_ok() {
 
 bool native_mmvq_il_supported(int ggml_type, int ncols, int n_out) {
     if (ncols < 1 || ncols > 8 || !g_multi_exact || !il_arch_ok()) return false;
+    if (tc8_wants(ggml_type, ncols, n_out)) return false;   // qwen4-solo: native_mmvq's tc8 path, no interleaved copy
     // When coalesced INT8 Tensor Core dense GEMM covers this shape (T >= min_t, n_out >= 1024), decline native_mmvq_il
     // so callers skip the redundant q8_1_interleave launch and dispatch straight into dense_i8_tc_mmvq via native_mmvq.
     if (g_tune_rows == 0 && n_out >= 1024 && ncols >= dense_i8_tc_min_t() &&
