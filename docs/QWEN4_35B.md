@@ -395,3 +395,62 @@ window (expert or tensor parallel), not a better drafter.
 **Not measured / not deployable as is:** DFlash2 runs here with one request slot; per-slot drafts on a layer split
 need `--batch-groups 1` (serial windows), so the production 2-slot pipelined aggregate would be lost.  Scripts:
 `bench-perf/df2/`.
+
+## 15. One fast session: the qwen4-solo engine (2026-12-11, branch qwen4-solo)
+
+Section 14's DFlash2 port, then the verify window made cheaper per row until one session passes 150 tok/s.  Every
+change is opt-in (an environment switch, off by default), so the branch's binary serves the production configs
+unchanged.  Measured on 2 x RTX 3060 12 GB at the 1500 MHz cap, layer split 22, one request slot, DFlash2 drafter,
+the opencode sampling (temperature 1, top-p 0.95, top-k 20), 4 prompts x 1024 tokens, mean over runs:
+
+| step | switch | tok/s |
+|---|---|---|
+| production MTP rt-slim (reference) | - | 108.5 |
+| DFlash2 port (section 14), s6c50 | `--draft dflash2` | 121.2 |
+| 5-8 column windows stay on the fast GEMVs | `STRATA_B6_WARP_WIDE=1`, `STRATA_MMVQ_IL_ROWS` 5-8 entries, `STRATA_MMVQ_IL_PF_WIDE` | 130.6 |
+| INT8 tensor-core GEMV for Q5_K / Q8_0 windows (`tc8_mmvq.cu`) | `STRATA_TC8="13:512:4;13:0:3;14:0:2;8:8192:3;8:2048:4;8:512:3"` | 139.2 |
+| Q6_K head on tc8, drafter GEMMs on tc8 | (`14:0:2` above), `STRATA_DF2_TC8=1` | 147.2 |
+| async commit on the layer split | `STRATA_SPLIT_COMMIT_ASYNC=1` | 147.7 |
+| router projection + top-k in one kernel | `STRATA_ROUTER_FUSED=1` | (verify -0.2 ms at T 3) |
+| hyper-connection read: down projection on tc8 | `STRATA_HC_TC8DOWN=4` | 155.0 (28 runs) |
+| ... with `--spec 8 --draft-conf 0.5` | | **159.3** (20 runs) |
+
+Other spec settings with the final kernels: s6c35 157.2, s7c40 158.8 (8 runs each); run-to-run noise is +-3%
+(the sampled text changes the acceptance: 2.4-2.7 tokens a round).  Long context (one request each, 768 tokens out):
+a 53.9K-token code prompt 136.2 (MTP 113.1), a 39.9K-token document 159.7 (MTP 118.0); prefill unchanged (~2,480
+tok/s on both).
+
+**Verify cost** (`STRATA_DECODE_TIMING=1`, fit over the run's windows, `verify = a + b x T` ms): DFlash2 port
+7.3 + 3.8 T; after the wide/tc8 GEMVs 9.80 + 2.19 T; after the HC read 10.07 + 1.74 T.  The drafter takes 1.8 ms a
+round (2.1 before `STRATA_DF2_TC8`), the commit 0.02 ms (0.44 before the async commit).
+
+**The pieces.**
+- `tc8_mmvq.cu`: `mma.sync.m16n8k32.s8` with 16 weight rows as A and the whole window (2..8 tokens) as the n8 tile;
+  the weights go straight from global memory into the A fragments.  Q5_K, Q6_K (the 248,320-row head: 1.27-1.32 ms
+  at 1..8 columns), Q8_0.  The table `STRATA_TC8` names type:n_out:min_t.  Q8_0 matrices that the sm_86 defaults
+  repack in place (`ssm_out`, `attn_output`) keep their own kernel.
+- `router_fused.cu`: the BF16 router GEMV (8 rows a block, the warps split the reduction) and, in the last block to
+  finish, the top-k with `redux.sync`; the same experts in the same order as `router_top10` on every bench row,
+  weights within 3e-7; 21.3 -> 10.0 us at T 4.
+- `fused_gr.cu` `STRATA_HC_TC8DOWN=4`: `hc_prep_kernel` normalises each (token, stream) and writes q8_1 blocks,
+  `hc_down_tc8_kernel` runs the down + inject rows on tc8 in 4 K slices, the up kernels add the slices.  hc_bench,
+  us a read at T 2/3/4/6/8: 28.5/33.8/44.7/61.8/90.6 -> 26.0/28.7/30.1/39.5/45.6.  T 1 keeps the exact kernels.
+  `STRATA_HC_TC8_RES=1` adds a residual plane (error 250x smaller, 1-4 us slower a read).
+- Async commit on two GPUs: each stage's next window follows its commit on the same stream; the first stage commits
+  while the second GPU drafts.
+
+**Quality.** Everything above is bitwise the default kernels except the HC read (8-bit activations into the down
+projection).  Teacher-forced KL on 8 prompts x 256 tokens (`force_check.py score --path decode`, top-64 log-probs):
+0.0057 against the default engine; the default against itself 0.00004 with the same windows, but 0.0043-0.0047 with
+only the window composition changed (`--draft-conf 0.45`, `--spec 4`), and the residual variant, numerically 250x
+closer, 0.0060.  So the read's own loss sits under the engine's window-composition noise (some T-dependent kernels
+are not bitwise the same across window sizes).
+
+**Where a T 4 window goes now** (nsys, node trace, per window): GPU0 kernels 10.1 ms, GPU1 11.1 ms including the
+1.7 ms drafter; routed experts (`native_gu_fused` + `native_down_lds`) 4.5 ms, Q5_K projections on tc8 2.5 ms,
+the HC reads 2.4 ms, the head 1.3 ms.  The two cards still take turns on every window (layer split, no P2P).
+
+**Run it:** the env of `bench-perf/df2`-style test configs above plus `STRATA_ROUTER_FUSED=1 STRATA_HC_TC8DOWN=4
+STRATA_SPLIT_COMMIT_ASYNC=1 STRATA_DF2_TC8=1`, `--draft dflash2 --draft-tap block-input --draft-fallback none
+--spec 8 --draft-conf 0.5`, parallel 1.  Not measured: more than one slot (per-slot drafts on a layer split need
+serial windows, section 14).
