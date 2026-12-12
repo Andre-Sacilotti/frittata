@@ -250,6 +250,8 @@ else()
   add_library(strata_kernels_cpu STATIC src/kernels/cpu/portable.cpp src/kernels/cpu/pool.cpp
               src/kernels/cpu/expert_layout.cpp src/kernels/cpu/hadamard.cpp)
 endif()
+# FRITTATA: the AVX-512 int8 CPU expert entry points the prompt path taken from upstream Strata names (all "not supported")
+target_sources(strata_kernels_cpu PRIVATE src/kernels/cpu/frittata_i8_cpu_stubs.cpp)
 target_include_directories(strata_kernels_cpu PUBLIC include)
 # expert_layout.cpp (above) names the AVX1 rung of the Q2_0 rows and the activation quantizer; with STRATA_NATIVE_EXPERTS=ON
 # q2_avx1.cpp joins the library in the native-experts section below (default, release builds).  Without it the library has

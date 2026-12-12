@@ -21,4 +21,15 @@ void kq512_gu_rows(int ggml_type, const uint8_t* blob, size_t gu_row, size_t up_
 void kq512_rows(int ggml_type, const uint8_t* w, size_t row_bytes, int n, const void* const* act, int nt, float* const* out,
                 int r0, int r1);
 
+// FRITTATA: the declarations of upstream Strata's AVX-512 int8 expert path (kq_avx512.hpp at 7db50583b), which the prompt
+// path taken from upstream calls behind i8_cpu_avx512_supported().  This build does not carry that path: the definitions
+// in frittata_i8_cpu_stubs.cpp say "not supported", so those branches are never taken (the model's experts are in VRAM,
+// and this machine's CPU has no AVX-512).
+void i8_cpu_avx512_quantize(const float* x, void* dst_q8_1, int K);
+bool i8_cpu_avx512_supported(int gu_type, int d_type) noexcept;
+void i8_cpu_avx512_expert(int gu_type, int d_type, int n_embd, int n_ff, const uint8_t* blob, size_t gu_row, size_t up_off,
+                          size_t down_off, size_t d_row, const void* const* act_q8_1, int nt, float* const* out);
+void i8_cpu_avx512_expert_wide(int gu_type, int d_type, int n_embd, int n_ff, const uint8_t* blob, size_t gu_row, size_t up_off,
+                               size_t down_off, size_t d_row, const uint8_t* const* act_ptrs, int nt, float* const* out_ptrs);
+
 }  // namespace strata::kernels::cpu

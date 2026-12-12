@@ -58,6 +58,9 @@ struct SessionState {
     int64_t qsa_ord0 = 0;                 ///< global QSA ordinal of the first allocated state
     int64_t qsa_alloc = 0;                ///< allocated QSA states (>= 1 whenever the model has any)
     int64_t gdn_ord0 = 0;                 ///< global GDN ordinal of `gdn_state` row 0
+    /// FRITTATA: upstream Strata's prompt path (7db50583b) flushes a deferred GDN state update before each GDN layer.
+    /// FRITTATA's decode keeps no deferred GDN state, so there is nothing to flush.
+    void flush_gdn_deferred_layer(int64_t, void*) const {}
     int64_t gdn_alloc = 0;                ///< allocated GDN rows
     int qsa_primary() const { return (int) qsa_ord0; }
     /// The doorbell the host loop polls.  Null until a caller provides one - the engine runs without it, and
